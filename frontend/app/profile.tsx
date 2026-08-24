@@ -11,7 +11,7 @@
  */
 
 import React, { useCallback, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Linking, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Linking, Alert, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useRouter } from 'expo-router';
 import Constants from 'expo-constants';
@@ -34,6 +34,9 @@ const SUPPORT_EMAIL = 'taskteamprosupport@gmail.com';
 // The github.io address still redirects here, so older installs keep working.
 const SITE = 'https://suborganizer.com';
 
+const PLAY_PACKAGE = 'com.suborganizer.app';
+const APPLE_APP_ID = '6798237513';
+
 const CURRENCY_NAME: Record<string, string> = { INR: 'Indian Rupee', USD: 'US Dollar' };
 
 /** Best-effort external open. A missing browser or mail client is not an error worth a dialog. */
@@ -42,6 +45,29 @@ async function openUrl(url: string): Promise<void> {
     await Linking.openURL(url);
   } catch {
     // Nothing on the device can handle it; the row simply does nothing.
+  }
+}
+
+/**
+ * The store's own review sheet. `market:` and `itms-apps:` open the installed
+ * store app directly; the https form is the fallback for a device that has no
+ * store app, which is every emulator and some Android builds.
+ */
+async function openStoreReview(): Promise<void> {
+  const [native, web] =
+    Platform.OS === 'ios'
+      ? [
+          `itms-apps://apps.apple.com/app/id${APPLE_APP_ID}?action=write-review`,
+          `https://apps.apple.com/app/id${APPLE_APP_ID}?action=write-review`,
+        ]
+      : [
+          `market://details?id=${PLAY_PACKAGE}`,
+          `https://play.google.com/store/apps/details?id=${PLAY_PACKAGE}`,
+        ];
+  try {
+    await Linking.openURL(native);
+  } catch {
+    await openUrl(web);
   }
 }
 
@@ -349,6 +375,12 @@ export default function ProfileScreen() {
         void openUrl(
           `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(`SubOrganizer support (v${version})`)}`,
         ),
+    },
+    {
+      icon: 'star-outline',
+      label: 'Rate SubOrganizer',
+      colour: theme.color.gold,
+      onPress: () => void openStoreReview(),
     },
     {
       icon: 'document-text-outline',
