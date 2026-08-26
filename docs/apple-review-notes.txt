@@ -1,0 +1,41 @@
+DEVICES AND OS TESTED
+iPhone SE (2nd generation), iOS <<VERSION>> - physical device, via TestFlight. Account creation, Sign in with Apple, adding and editing subscriptions, reminders, the Gmail scan and account deletion were all exercised on the device before submission.
+
+WHAT THE APP DOES, AND FOR WHOM
+SubOrganizer is a subscription tracker. It keeps every recurring payment a person has - streaming, music, cloud storage, gym, software - in one place, and shows what renews next, what each costs per month and per year, and what each has cost in total since they started paying.
+
+The problem it solves: recurring charges are individually small and easy to forget, and collectively expensive. People notice them only after the money has gone. SubOrganizer shows the charge before it lands, notifies ahead of the renewal date, and flags when a service raises its price.
+
+Audience: ordinary consumers paying for several digital services. It is not a finance or accounting product. It needs no bank connection, stores no card numbers, and assumes no budgeting knowledge.
+
+HOW TO SET UP AND REACH EVERY FEATURE
+Use the demo account in the Sign-In Information fields above. It is pre-populated with sample subscriptions, so every screen has data immediately. No sample files are needed.
+
+Sign-in options: email and password, Sign in with Apple, and Google. All three reach the same app. There is only one account type.
+
+- Home: opens after sign-in, shows upcoming renewals
+- Subscriptions tab: the full list. Tap a row to edit, pause or delete
+- Add: the "+" button on the Subscriptions tab
+- Calendar tab: upcoming charges on a monthly view
+- Insights tab: monthly and yearly spend by category
+- Gmail scan: Account tab, "Connect Gmail". Optional. The app is fully usable without it. It asks for Google's read-only Gmail scope solely to identify subscription receipts
+- Delete account: Account tab, at the bottom. Immediate and irreversible
+
+There is no paid content on iOS. Purchases are unavailable on this platform and the app reports them as unavailable rather than showing a non-working buy button, so there is no purchase or subscription flow to review.
+
+EXTERNAL SERVICES USED
+- Supabase: authentication, and the database holding the user's subscription records. HTTPS.
+- Sign in with Apple: native authentication.
+- Google OAuth (accounts.google.com, oauth2.googleapis.com): sign-in, and authorisation for the Gmail scan.
+- Gmail API (gmail.googleapis.com), gmail.readonly scope: read-only. Used only to identify subscription receipts. Messages are parsed on the device and are never stored on our servers.
+- open.er-api.com: currency exchange rates for display.
+- Clearbit and Google favicon services: service logos. Only a domain name is sent, never user data.
+- Local notifications scheduled on the device by iOS. There is no push server.
+
+No AI or machine-learning service is used. Subscription detection is rule-based and runs on the device. No payment processor is used on iOS.
+
+REGIONAL DIFFERENCES
+None. The app behaves identically in every region, with no region-gated content or functionality. The only regional element is a user preference: the person chooses Indian Rupees or US Dollars as their primary currency in the Account tab. Any user in any region can pick either.
+
+REGULATED INDUSTRY OR THIRD-PARTY MATERIAL
+Not applicable. SubOrganizer is not a financial services product. It does not connect to banks, process payments, hold funds, or give financial advice. It is a personal record-keeping tool: the user tells it what they subscribe to, or lets it read their own email receipts with explicit consent, and it organises that for them. Third-party names and logos appear only as nominative references to the user's own subscriptions.
