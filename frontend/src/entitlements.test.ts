@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Subscription } from './api';
 import {
-  canScan, entitlementsFor, isPro, lockedCount, lockedValue, PRODUCTS, revealAudit,
+  GRACE_MS, isActive, lockedCount, lockedValue, revealAudit,
 } from './entitlements';
 import type { Saving, SavingConfidence } from './savings';
 
@@ -33,30 +33,40 @@ function saving(id: string, annualSaving: number, confidence: SavingConfidence =
   };
 }
 
-describe('entitlementsFor', () => {
-  it('grants nothing when nothing is owned', () => {
-    expect(entitlementsFor([]).size).toBe(0);
+describe('isActive', () => {
+  const now = Date.parse('2026-08-26T12:00:00Z');
+
+  it('grants nothing when there is no entitlement', () => {
+    expect(isActive(null, now)).toBe(false);
+    expect(isActive(undefined, now)).toBe(false);
   });
 
-  it('grants the scan on its own', () => {
-    expect(canScan([PRODUCTS.scan])).toBe(true);
-    expect(isPro([PRODUCTS.scan])).toBe(false);
+  it('grants a subscription that has not run out', () => {
+    expect(isActive({ expiresAt: now + 60_000 }, now)).toBe(true);
   });
 
   /**
-   * The ₹199 buyer must never be asked for the ₹1. Getting this wrong is not a
-   * missing feature, it is a refund request.
+   * The whole reason this file changed. Under the one-time model access was a
+   * union that only ever grew, so one month of ₹59 would have bought the audit
+   * for good.
    */
-  it('includes the scan in Pro', () => {
-    expect(isPro([PRODUCTS.pro])).toBe(true);
-    expect(canScan([PRODUCTS.pro])).toBe(true);
+  it('takes access away once the deadline has passed', () => {
+    expect(isActive({ expiresAt: now - GRACE_MS - 60_000 }, now)).toBe(false);
   });
 
-  it('ignores duplicates and order', () => {
-    const both = entitlementsFor([PRODUCTS.pro, PRODUCTS.scan, PRODUCTS.pro]);
-    expect(both.has('pro')).toBe(true);
-    expect(both.has('scan')).toBe(true);
-    expect(both.size).toBe(2);
+  /**
+   * The deadline is compared against the *device's* clock, which is not always
+   * right. Erring towards granting costs a couple of days of access somebody
+   * already paid for; erring the other way locks a paying user out offline with
+   * no way to argue.
+   */
+  it('tolerates a device clock that is slightly ahead', () => {
+    expect(isActive({ expiresAt: now - 60_000 }, now)).toBe(true);
+  });
+
+  /** A grant with no deadline is a human decision — comps, refunds gone wrong. */
+  it('treats a null deadline as access that does not end', () => {
+    expect(isActive({ expiresAt: null }, now)).toBe(true);
   });
 });
 

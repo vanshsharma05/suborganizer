@@ -49,7 +49,8 @@
   "submit": {
     "production": {
       "android": {
-        "track": "alpha"
+        "track": "internal",
+        "serviceAccountKeyPath": "C:/Users/vnshh/PlayKeys/suborganizer-503707-22ede926f48e.json"
       },
       "ios": {
         "appleTeamId": "87ZSB7PJYF",

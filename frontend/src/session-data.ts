@@ -34,8 +34,8 @@ export const PURGED_ON_SIGN_OUT = [
    * the next person to sign in on this device somebody else's paid app until
    * the store gets around to contradicting it.
    */
-  'billing.owned.v1',
-  'billing.devOwned.v1',
+  'billing.sub.v1',
+  'billing.devSub.v1',
 ] as const;
 
 /**

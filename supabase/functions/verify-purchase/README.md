@@ -6,6 +6,12 @@ Server-side receipt validation. The only thing permitted to grant an entitlement
 credentials below and a deployed project, so treat every step here as unverified
 until you have seen it return `{"ok":true}` once.
 
+**What it verifies: one subscription, `suborganizer_pro`, with two base plans,
+`monthly` and `yearly`.** It previously verified two one-time products
+(`scan_unlock`, `pro_lifetime`) against a different Play endpoint. That endpoint
+404s on a subscription token, so there is no half-working intermediate state —
+either this file and `schema.sql` are both current, or nothing verifies.
+
 ---
 
 ## Why it exists
@@ -74,24 +80,32 @@ else — it bypasses RLS entirely.
 supabase functions deploy verify-purchase
 ```
 
-Run `schema.sql` first, or the `entitlements` table it writes to will not exist.
+Run `schema.sql` first. It is written to migrate a database that already has the
+one-time shape — it drops the old `product_id` check and adds `plan_id` and
+`expires_at` — so it is safe to re-run against production.
 
 ---
 
 ## Wiring the app to it
 
-Not done yet — deliberately. The function can be deployed and proven before the
-client depends on it, which means a broken deploy cannot break purchasing.
+**Done.** `src/api.ts` exposes `verifySubscription(token, planId)` and
+`src/purchases.tsx` calls it on every launch where Play reports a live
+subscription, keyed on the purchase token so a renewal re-verifies.
 
-When you are ready, in `src/purchases.tsx`, replace the `setProFlag(true)` mirror
-with a call to this function, passing the purchase token from `expo-iap`:
+What the client does with the answer, and why:
 
-- **Play** — `purchase.purchaseToken`
-- **Apple** — `purchase.transactionId`
-
-Keep reading entitlements from the store as the fast path. This is the
-authority, not the latency budget: a network failure here should leave a paying
-user with access, because the store already told the device it owns the product.
+- **The store gates the app, not this function.** Play saying "there is a live
+  subscription" unlocks immediately; this function supplies the *deadline*, which
+  the phone has no way to know. A network failure here costs the expiry date
+  until the next launch, not access.
+- **Only a successful, empty store read revokes.** `readActive()` throws when
+  Play cannot be reached and returns null when Play says "not subscribed". The
+  two are kept distinct all the way through `purchases.tsx`, because collapsing
+  them cancels a paying user during an outage.
+- **`profiles.is_pro` is no longer touched by this function.** It now means "a
+  human granted this account access", which outranks the store and never
+  expires. Setting it on every purchase — as the one-time version did — would
+  mean every subscriber who cancelled kept the audit forever.
 
 ---
 
@@ -102,7 +116,13 @@ supabase functions serve verify-purchase
 curl -i localhost:54321/functions/v1/verify-purchase \
   -H "Authorization: Bearer <a real user JWT>" \
   -H "Content-Type: application/json" \
-  -d '{"platform":"play","productId":"pro_lifetime","token":"<purchaseToken>"}'
+  -d '{"platform":"play","productId":"suborganizer_pro","token":"<purchaseToken>"}'
+```
+
+A success now returns the deadline, not just `ok`:
+
+```json
+{"ok":true,"expiresAt":1790000000000,"planId":"yearly"}
 ```
 
 What to check, in order:
@@ -116,8 +136,17 @@ What to check, in order:
 4. **The same token from a second account → 400.** The unique index on
    `(platform, transaction_id)` is what stops one receipt unlocking many
    accounts.
-5. **A refunded Apple transaction → 400.** `revocationDate` is the only thing
+5. **`expires_at` in the row matches Play's expiry**, not a date computed here.
+   If it is exactly 30 days from now to the second, something is deriving it.
+6. **A cancelled-but-unexpired subscription still returns `ok`.** Auto-renew off
+   is not access off — the user paid through to `expiryTime`. This is the case
+   most likely to be got wrong, and getting it wrong is a refund request.
+7. **A refunded Apple transaction → 400.** `revocationDate` is the only thing
    between a refund and permanent free access.
+
+Licence testers get compressed renewal periods (Play Console → Setup → Licence
+testing), which is the only practical way to watch a renewal and an expiry
+actually happen instead of waiting a month.
 
 Sandbox note: TestFlight and reviewer purchases are sandbox purchases. The Apple
 path tries production, then sandbox on a 404 — an app rejected for "restore does
@@ -127,13 +156,23 @@ not work" is usually a verifier that only ever asked production.
 
 ## Known gaps
 
-- **No refund webhook.** Apple's App Store Server Notifications V2 and Play's
-  Real-time Developer Notifications can tell you about a refund the moment it
-  happens. Without them, a refunded `pro_lifetime` keeps working until something
-  re-verifies it. Acceptable for a one-time purchase at ₹199; not acceptable if
-  a recurring plan is ever added.
-- **`profiles.is_pro` is still the client's source of truth.** The mirror at the
-  end of the handler keeps the current app working. Migrating `purchases.tsx` to
-  read `entitlements` directly is what finally retires that column.
-- **`scan_unlock` is still device-local** in `billing.owned.v1`. Once this is
-  wired up, an unlock bought on one phone should follow the account.
+- **No Real-time Developer Notifications, and this now matters more than it
+  did.** Play's RTDN and Apple's App Store Server Notifications V2 report a
+  refund, a cancellation or a failed renewal the moment it happens. Without them
+  the `entitlements` row goes stale between launches: it will still say a
+  subscription runs to next month after the user has been refunded.
+
+  What saves this today is that nothing server-side reads the table — the client
+  gates on what Play tells it directly, and Play stops returning lapsed
+  subscriptions. The moment anything on the server grants access from
+  `entitlements` (an API, an export, a web view), RTDN stops being optional.
+
+  Setting it up: Play Console → Monetise with Play → Monetisation setup → add a
+  Pub/Sub topic, then a subscriber endpoint that re-verifies the token.
+- **The Apple path has never been run.** There is no iOS build shipping — 1.2.0
+  is still rejected — and `verifyApple` was adapted to subscriptions from the
+  documented shape without a sandbox to try it against. Run it before any iOS
+  release depends on it.
+- **Nothing reconciles.** There is no job that re-checks expired rows, so a user
+  who subscribes, lapses and never opens the app again leaves a row that reads as
+  entitled forever. Harmless while only the client gates; see the RTDN note.

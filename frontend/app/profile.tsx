@@ -24,7 +24,6 @@ import { deleteAccount, updatePrimaryCurrency } from '@/src/api';
 import { CURRENCIES, symbolFor } from '@/src/currency';
 import { resetStory } from '@/src/story-storage';
 import { usePurchases } from '@/src/purchases';
-import { PRODUCTS } from '@/src/entitlements';
 import { UpgradeSheet } from '@/src/paywall';
 import { disconnectGmail, listMailboxes, mailboxLabel, type Mailbox } from '@/src/gmail';
 import { IconButton, Stat } from '@/src/ui';
@@ -321,9 +320,9 @@ export default function ProfileScreen() {
       onPress: mailboxes.length > 0 ? confirmDisconnect : () => router.push('/scan'),
     },
     {
-      // Play keeps the receipt for one-time products forever, so this is a read,
-      // not a transaction. It exists because "I paid and it is gone" on a new
-      // phone is the review that costs the most.
+      // Play holds the subscription against the Google account, not the device,
+      // so this is a read, not a transaction. It exists because "I paid and it
+      // is gone" on a new phone is the review that costs the most.
       icon: 'refresh-outline',
       label: 'Restore purchases',
       colour: theme.color.inkSoft,
@@ -333,19 +332,20 @@ export default function ProfileScreen() {
         // reached: no alert, no error, no change. It exists precisely for the
         // person on a new phone who has paid and cannot see it, and that person
         // is the most likely of anyone to be on a bad connection.
-        try {
-          await refreshPurchases();
-        } catch {
+        //
+        // `refresh` reports that case by resolving false rather than throwing —
+        // it is also called on mount, where a rejection would go unhandled.
+        if (!(await refreshPurchases())) {
           Alert.alert(
             'Could not reach the store',
-            `Check your connection and try again. Nothing has been lost — your purchase is held by the store, not by us. If it still will not appear, email ${SUPPORT_EMAIL}.`,
+            `Check your connection and try again. Nothing has been lost — your subscription is held by the store, not by us. If it still will not appear, email ${SUPPORT_EMAIL}.`,
           );
           return;
         }
         Alert.alert(
           'Purchases restored',
           pro
-            ? 'Pro is active on this account.'
+            ? 'Your subscription is active on this account.'
             : 'Anything bought with this Google account is now active. If something is still missing, contact support and we will sort it out.',
         );
       },
@@ -467,7 +467,7 @@ export default function ProfileScreen() {
                 <View style={{ flex: 1 }}>
                   <Text style={s.upsellTitle}>Unlock the full audit</Text>
                   <Text style={s.upsellSub}>
-                    Every finding with what to change. One payment, never a subscription.
+                    Every finding with what to change. Monthly or yearly, cancel anytime.
                   </Text>
                 </View>
                 <Ionicons name="arrow-forward-circle" size={26} color="#FFFFFF" />
@@ -487,7 +487,6 @@ export default function ProfileScreen() {
       </ScrollView>
 
       <UpgradeSheet
-        product={PRODUCTS.pro}
         visible={upgrading}
         onClose={() => setUpgrading(false)}
       />

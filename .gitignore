@@ -53,3 +53,11 @@ supabase/.temp/
 
 # macOS
 .DS_Store
+
+# Google service account keys. Google auto-disables any key it finds in a
+# public repo, so the real one lives outside this tree entirely -- these are a
+# belt-and-braces net for a key downloaded into the wrong folder by accident.
+*service-account*.json
+*serviceaccount*.json
+*play-verifier*.json
+suborganizer-[0-9]*.json

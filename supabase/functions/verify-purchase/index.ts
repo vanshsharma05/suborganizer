@@ -16,10 +16,26 @@
  *      body is only ever a lookup key — nothing in it is believed.
  *   3. Write it as service_role, into a table no client may write.
  *
- * Idempotent by construction. `entitlements` is keyed on (user_id, product_id)
- * and carries a unique index on (platform, transaction_id), so a retry after a
- * dropped connection conflicts rather than double-granting, and a receipt
- * already redeemed by one account cannot be redeemed by another.
+ * ------------------------------------------------------- subscriptions, not --
+ * ------------------------------------------------------- one-time unlocks ----
+ *
+ * This used to verify two one-time products against
+ * `purchases/products/{id}/tokens/{token}`. It now verifies one subscription
+ * against `purchases/subscriptionsv2/tokens/{token}`, which is a different
+ * endpoint returning a different shape — the old one 404s on a subscription
+ * token, so there is no version of this that quietly half-works.
+ *
+ * The substantive change is that a grant now carries a deadline. `expires_at` is
+ * Play's own `expiryTime`, never computed here from a period and a start date:
+ * Play already accounts for grace periods, account holds, refunds, plan changes
+ * and the user's timezone, and every one of those is a way for arithmetic done
+ * at this end to hand somebody free access.
+ *
+ * What counts as "still entitled" is also Play's answer rather than ours, with
+ * one subtlety worth stating: a *cancelled* subscription is still entitled. The
+ * user turned off auto-renew; they paid through to `expiryTime` and taking their
+ * access on the day they cancel is both wrong and the fastest way to a refund
+ * request. See GRANTING_STATES.
  *
  * Deploy:  supabase functions deploy verify-purchase
  * Secrets: see README.md in this folder — it will not run without them.
@@ -33,17 +49,51 @@ import { createClient } from 'jsr:@supabase/supabase-js@2';
 const ANDROID_PACKAGE = 'com.suborganizer.app';
 const APPLE_BUNDLE_ID = 'com.suborganizer.app';
 
-/** The only things that can be bought. Anything else is rejected unread. */
-const PRODUCTS = ['scan_unlock', 'pro_lifetime'] as const;
-type ProductId = (typeof PRODUCTS)[number];
+/**
+ * The only thing that can be bought.
+ *
+ * One subscription carries both base plans, so `monthly` and `yearly` arrive
+ * here under the same product ID. Which plan was taken is recorded for support's
+ * sake and grants nothing extra.
+ */
+const SUBSCRIPTION_ID = 'suborganizer_pro';
+const PLANS = ['monthly', 'yearly'] as const;
+type PlanId = (typeof PLANS)[number];
+
+/**
+ * Play subscription states that still entitle the user.
+ *
+ * CANCELED belongs here. It means auto-renew is off, not that access ended —
+ * the subscription runs to `expiryTime` exactly as a live one does, and the
+ * deadline written below is what actually ends it.
+ *
+ * Deliberately absent: ON_HOLD and PAUSED (Play has suspended access itself),
+ * PENDING (never successfully charged — the UPI mandate case, which sits here
+ * for minutes before it settles), and EXPIRED.
+ */
+const GRANTING_STATES = new Set([
+  'SUBSCRIPTION_STATE_ACTIVE',
+  'SUBSCRIPTION_STATE_IN_GRACE_PERIOD',
+  'SUBSCRIPTION_STATE_CANCELED',
+]);
 
 type Platform = 'play' | 'apple';
 
 type Body = {
   platform?: unknown;
   productId?: unknown;
+  planId?: unknown;
   /** Play: purchaseToken. Apple: the transaction id from StoreKit. */
   token?: unknown;
+};
+
+/** What a successful verification establishes. */
+type Verified = {
+  /** The store's stable id for this purchase. Makes a replay conflict. */
+  transactionId: string;
+  /** Epoch millis. Never null for a subscription — only a human grant lacks one. */
+  expiresAt: number;
+  planId: PlanId | null;
 };
 
 const json = (status: number, body: Record<string, unknown>) =>
@@ -62,7 +112,7 @@ const json = (status: number, body: Record<string, unknown>) =>
  */
 function refuse(reason: string): Response {
   console.error(`[verify-purchase] refused: ${reason}`);
-  return json(400, { ok: false, error: 'That purchase could not be verified.' });
+  return json(400, { ok: false, error: 'That subscription could not be verified.' });
 }
 
 // -------------------------------------------------------------- Google Play --
@@ -134,34 +184,53 @@ async function googleAccessToken(): Promise<string> {
 }
 
 /**
- * Asks Play whether this token really bought this product.
+ * Asks Play what this subscription token actually is.
  *
- * Returns the order id, which becomes `transaction_id` and therefore the thing
- * that makes a replay conflict.
+ * The token, not the order id, becomes `transaction_id`. Play issues a fresh
+ * order id on every renewal, so keying on that would let the same subscription
+ * be redeemed onto a second account next month; the purchase token is stable for
+ * the life of the subscription and is what makes sharing one conflict.
  */
-async function verifyPlay(productId: ProductId, token: string): Promise<string> {
+async function verifyPlay(token: string): Promise<Verified> {
   const access = await googleAccessToken();
 
   const url =
     `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/` +
-    `${ANDROID_PACKAGE}/purchases/products/${productId}/tokens/${encodeURIComponent(token)}`;
+    `${ANDROID_PACKAGE}/purchases/subscriptionsv2/tokens/${encodeURIComponent(token)}`;
 
   const res = await fetch(url, { headers: { Authorization: `Bearer ${access}` } });
   if (!res.ok) throw new Error(`Play lookup returned ${res.status}`);
 
   const p = (await res.json()) as {
-    purchaseState?: number;
-    acknowledgementState?: number;
-    orderId?: string;
+    subscriptionState?: string;
+    lineItems?: {
+      productId?: string;
+      expiryTime?: string;
+      offerDetails?: { basePlanId?: string };
+    }[];
   };
 
-  // 0 = purchased. 1 = cancelled, 2 = pending. Only the first is a sale, and
-  // pending matters in India specifically — UPI mandates and cash-on-delivery
-  // style flows sit at 2 for minutes before they settle or expire.
-  if (p.purchaseState !== 0) throw new Error(`purchaseState=${p.purchaseState}`);
-  if (!p.orderId) throw new Error('Play returned no orderId');
+  if (!p.subscriptionState || !GRANTING_STATES.has(p.subscriptionState)) {
+    throw new Error(`subscriptionState=${p.subscriptionState}`);
+  }
 
-  return p.orderId;
+  // One subscription means one line item in practice, but the field is a list
+  // and the only one that concerns us is ours.
+  const line = (p.lineItems ?? []).find((l) => l.productId === SUBSCRIPTION_ID);
+  if (!line) throw new Error(`no line item for ${SUBSCRIPTION_ID}`);
+  if (!line.expiryTime) throw new Error('Play returned no expiryTime');
+
+  const expiresAt = Date.parse(line.expiryTime);
+  if (Number.isNaN(expiresAt)) throw new Error(`unparseable expiryTime ${line.expiryTime}`);
+
+  // Belt and braces against a state we have misread: whatever Play calls it, an
+  // expiry in the past is not an entitlement.
+  if (expiresAt <= Date.now()) throw new Error(`already expired at ${line.expiryTime}`);
+
+  const basePlanId = line.offerDetails?.basePlanId;
+  const planId = PLANS.includes(basePlanId as PlanId) ? (basePlanId as PlanId) : null;
+
+  return { transactionId: token, expiresAt, planId };
 }
 
 // --------------------------------------------------------------- App Store --
@@ -223,13 +292,19 @@ function jwsPayload<T>(jws: string): T {
 }
 
 /**
- * Asks Apple about a transaction id and returns its original transaction id.
+ * Asks Apple about a transaction id and returns the subscription behind it.
  *
- * The original is what identifies the *purchase* rather than this particular
- * receipt of it, which is what makes restores idempotent: restoring on a third
- * device yields the same original id and conflicts, instead of granting again.
+ * The *original* transaction id identifies the subscription rather than this
+ * particular renewal of it, which is what makes restores idempotent: restoring
+ * on a third device yields the same original id and conflicts, instead of
+ * granting again. It is also stable across renewals, matching what the Play side
+ * does with the purchase token.
+ *
+ * Untested against a live App Store: there is no iOS build shipping, and the
+ * 1.2.0 submission is still rejected. This is written to the documented shape
+ * and should be run against sandbox before any iOS release trusts it.
  */
-async function verifyApple(productId: ProductId, transactionId: string): Promise<string> {
+async function verifyApple(transactionId: string): Promise<Verified> {
   const jwt = await appleToken();
 
   // Production first, then sandbox. TestFlight builds transact against sandbox
@@ -253,16 +328,25 @@ async function verifyApple(productId: ProductId, transactionId: string): Promise
       bundleId?: string;
       originalTransactionId?: string;
       revocationDate?: number;
+      expiresDate?: number;
     }>(signedTransactionInfo);
 
     if (t.bundleId !== APPLE_BUNDLE_ID) throw new Error(`bundleId=${t.bundleId}`);
-    if (t.productId !== productId) throw new Error(`productId=${t.productId}`);
+    if (t.productId !== SUBSCRIPTION_ID) throw new Error(`productId=${t.productId}`);
     // Refunded. Apple keeps the transaction and stamps it, so this is the only
     // thing standing between a refund and permanent free access.
     if (t.revocationDate) throw new Error('transaction was revoked');
     if (!t.originalTransactionId) throw new Error('no originalTransactionId');
+    // An auto-renewable subscription always carries one. Its absence means this
+    // is not the product we think it is.
+    if (!t.expiresDate) throw new Error('no expiresDate — not a subscription?');
+    if (t.expiresDate <= Date.now()) throw new Error(`already expired at ${t.expiresDate}`);
 
-    return t.originalTransactionId;
+    return {
+      transactionId: t.originalTransactionId,
+      expiresAt: t.expiresDate,
+      planId: null,
+    };
   }
 
   throw new Error('transaction not found in production or sandbox');
@@ -297,17 +381,12 @@ Deno.serve(async (req) => {
 
   const { platform, productId, token } = body;
   if (platform !== 'play' && platform !== 'apple') return refuse('bad platform');
-  if (typeof productId !== 'string' || !PRODUCTS.includes(productId as ProductId)) {
-    return refuse(`unknown product ${String(productId)}`);
-  }
+  if (productId !== SUBSCRIPTION_ID) return refuse(`unknown product ${String(productId)}`);
   if (typeof token !== 'string' || token.length === 0) return refuse('missing token');
 
-  let transactionId: string;
+  let verified: Verified;
   try {
-    transactionId =
-      platform === 'play'
-        ? await verifyPlay(productId as ProductId, token)
-        : await verifyApple(productId as ProductId, token);
+    verified = platform === 'play' ? await verifyPlay(token) : await verifyApple(token);
   } catch (e) {
     return refuse(`${platform} verification failed: ${e instanceof Error ? e.message : e}`);
   }
@@ -319,7 +398,14 @@ Deno.serve(async (req) => {
   );
 
   const { error: writeError } = await admin.from('entitlements').upsert(
-    { user_id: userId, product_id: productId, platform, transaction_id: transactionId },
+    {
+      user_id: userId,
+      product_id: SUBSCRIPTION_ID,
+      platform: platform as Platform,
+      transaction_id: verified.transactionId,
+      plan_id: verified.planId,
+      expires_at: new Date(verified.expiresAt).toISOString(),
+    },
     { onConflict: 'user_id,product_id' },
   );
 
@@ -328,22 +414,20 @@ Deno.serve(async (req) => {
     // to a different account. That is not an error the buyer caused and not one
     // they can fix, but it is exactly what receipt-sharing looks like, so it is
     // refused and logged rather than granted.
-    if (writeError.code === '23505') return refuse(`receipt already redeemed: ${transactionId}`);
+    if (writeError.code === '23505') return refuse(`receipt already redeemed: ${verified.transactionId}`);
     console.error('[verify-purchase] write failed', writeError);
-    return json(500, { ok: false, error: 'Could not record that purchase.' });
+    return json(500, { ok: false, error: 'Could not record that subscription.' });
   }
 
-  // Mirror onto the profile so the existing client keeps working unchanged —
-  // purchases.tsx still reads user.is_pro. New code should read `entitlements`;
-  // this line is what buys the time to migrate it.
-  if (productId === 'pro_lifetime') {
-    await admin.from('profiles').update({ is_pro: true }).eq('id', userId);
-  }
+  /*
+   * Deliberately NOT mirrored onto `profiles.is_pro`.
+   *
+   * The old one-time version did, so the client could keep reading a boolean.
+   * Doing it now would be a permanent free-access bug: the client treats is_pro
+   * as a comped account that outranks the store and never expires, so every
+   * subscriber who cancelled would keep the audit forever. is_pro is for humans
+   * granting access by hand, and nothing automatic may set it.
+   */
 
-  const { data: owned } = await admin
-    .from('entitlements')
-    .select('product_id')
-    .eq('user_id', userId);
-
-  return json(200, { ok: true, entitlements: (owned ?? []).map((r) => r.product_id) });
+  return json(200, { ok: true, expiresAt: verified.expiresAt, planId: verified.planId });
 });

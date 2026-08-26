@@ -39,7 +39,6 @@ import {
 } from '@/src/gmail';
 import { CATEGORY_COLORS, theme } from '@/src/theme';
 import { BrandAvatar } from '@/src/ui';
-import { PRODUCTS } from '@/src/entitlements';
 import { usePurchases } from '@/src/purchases';
 import { UpgradeSheet } from '@/src/paywall';
 
@@ -523,7 +522,6 @@ export default function ScanScreen() {
       )}
 
       <UpgradeSheet
-        product={PRODUCTS.scan}
         visible={unlocking}
         onClose={() => setUnlocking(false)}
         // Straight into the scan they just paid for, rather than returning them

@@ -1,24 +1,37 @@
 /**
  * What a user has paid for, and what that unlocks.
  *
- * Two one-time purchases, no subscriptions. Charging a monthly fee to an app
- * whose entire pitch is "you are paying too many monthly fees" is a joke the
- * user makes before you do.
+ * One subscription, two base plans:
  *
- *   scan_unlock  — reads their Gmail and finds what they pay for.
- *   pro_lifetime — every finding in the savings audit, in full.
+ *   monthly — the audit, month to month
+ *   yearly  — the same thing, cheaper per month
  *
- * The cheap one is not a revenue line. It is the step from "person who has never
- * paid for anything in this app" to "person with a payment method on file and a
- * receipt in their inbox", which is the hard one; ₹199 afterwards is a much
- * smaller ask than ₹199 from cold. It also costs a scan real money in Gmail API
- * quota, so a free-for-everyone scan is a bill we pay for tyre-kickers.
+ * Both grant exactly the same access: the Gmail scan, and every finding in the
+ * savings audit in full. There is no cheaper tier and no separate scan unlock.
+ * A two-rung ladder meant two paywalls, two pitches and two chances to lose
+ * someone mid-decision, and the cheap rung was never a revenue line anyway.
  *
- * It cannot be ₹1: Play's minimum for an in-app product in India is ₹10.
+ * This file used to argue the opposite — that charging a monthly fee for an app
+ * about monthly fees is a joke reviewers make first. That objection is real and
+ * the copy in paywall.tsx answers it head on rather than hoping nobody notices:
+ * the pitch is that the subscription pays for itself out of the ones it cancels,
+ * and the audit total on the sheet is the evidence. If that stops being true for
+ * a given user, they should cancel, and the app should not make that hard.
+ *
+ * ------------------------------------------------------------------- expiry --
+ *
+ * The one structural difference from the one-time model this replaces: access
+ * now ends. Every other part of the old billing path was union-only — the cache
+ * merged, the server granted, and nothing anywhere could take access away. That
+ * was correct for a lifetime unlock and is a bug for a subscription: one ₹59
+ * month, cancelled, would have granted the audit forever.
+ *
+ * So an entitlement is a deadline, not a boolean, and every read of it is a
+ * comparison against the clock. See `isActive`.
  *
  * Prices appear nowhere in this file, deliberately. The store is the authority
  * on what something costs — it knows the user's country, their currency, and
- * whatever sale is running. Hardcoding "₹199" here means shipping a lie the
+ * whatever offer is running. Hardcoding "₹59" here means shipping a lie the
  * first time any of those change. See billing.ts.
  *
  * Pure module: no React, no storage, no network, so the rules that decide what
@@ -27,46 +40,61 @@
 
 import type { Saving, SavingKind } from './savings';
 
-/** Product IDs. These must match the SKUs created in Play Console exactly. */
-export const PRODUCTS = {
-  scan: 'scan_unlock',
-  pro: 'pro_lifetime',
-} as const;
-
-export type ProductId = (typeof PRODUCTS)[keyof typeof PRODUCTS];
-
-export const ALL_PRODUCTS: ProductId[] = [PRODUCTS.scan, PRODUCTS.pro];
-
-export function isProductId(v: string): v is ProductId {
-  return (ALL_PRODUCTS as string[]).includes(v);
-}
-
-/** What a user is allowed to do, derived from what they own. */
-export type Entitlement = 'scan' | 'pro';
+/**
+ * The Play subscription product ID.
+ *
+ * Must match the subscription created in Play Console exactly, and Play does not
+ * allow it to be changed once created.
+ */
+export const SUBSCRIPTION_ID = 'suborganizer_pro';
 
 /**
- * Pro includes the scan.
+ * Base plan IDs, as created under that subscription.
  *
- * Someone who paid ₹199 and is then asked for another ₹1 to use the headline
- * feature will not remember which of the two prices annoyed them, only that the
- * app did.
+ * Play models one subscription with several base plans rather than several
+ * products, so both of these arrive back from a purchase carrying the *same*
+ * productId — `SUBSCRIPTION_ID`. Which plan was bought is carried by the offer,
+ * not the product, which is why nothing downstream tries to tell them apart:
+ * they grant identical access and differ only in what the store charges.
  */
-export function entitlementsFor(owned: readonly ProductId[]): Set<Entitlement> {
-  const out = new Set<Entitlement>();
-  if (owned.includes(PRODUCTS.scan)) out.add('scan');
-  if (owned.includes(PRODUCTS.pro)) {
-    out.add('pro');
-    out.add('scan');
-  }
-  return out;
+export const PLANS = ['monthly', 'yearly'] as const;
+
+export type PlanId = (typeof PLANS)[number];
+
+export function isPlanId(v: string): v is PlanId {
+  return (PLANS as readonly string[]).includes(v);
 }
 
-export function canScan(owned: readonly ProductId[]): boolean {
-  return entitlementsFor(owned).has('scan');
-}
+/**
+ * Tolerance on an expiry we are comparing against the *device's* clock.
+ *
+ * Play's own expiry already extends through the grace period it gives a failed
+ * payment, so this is not about billing — it is about the phone being wrong. A
+ * device an hour fast would otherwise lock a paying user out of what they just
+ * bought, offline, with no way to prove otherwise until the network returns.
+ *
+ * Erring towards granting is the cheap direction: the cost of being wrong is a
+ * couple of days of access somebody already paid for once, and the next
+ * successful verification corrects it.
+ */
+export const GRACE_MS = 48 * 60 * 60 * 1000;
 
-export function isPro(owned: readonly ProductId[]): boolean {
-  return entitlementsFor(owned).has('pro');
+/**
+ * What the app knows about the user's subscription.
+ *
+ * `expiresAt` of `null` means access that does not end — a comped account, or a
+ * grant made by hand after a refund went wrong. Nothing in the purchase flow
+ * produces one; only the server can.
+ */
+export type Entitlement = {
+  expiresAt: number | null;
+};
+
+/** Whether an entitlement is still good, against the clock. */
+export function isActive(e: Entitlement | null | undefined, now: number = Date.now()): boolean {
+  if (!e) return false;
+  if (e.expiresAt === null) return true;
+  return e.expiresAt + GRACE_MS > now;
 }
 
 // ------------------------------------------------------------ audit reveal --

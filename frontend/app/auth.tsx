@@ -387,8 +387,8 @@ export default function AuthScreen() {
               </Press>
 
               <Text style={s.legal}>
-                Free to use. The Gmail scan and the savings audit are one-time unlocks — never a
-                subscription.
+                Free to track your subscriptions. The Gmail scan and the full savings audit need
+                Pro — monthly or yearly, cancel anytime.
               </Text>
             </Animated.View>
           ) : (

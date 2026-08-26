@@ -39,7 +39,7 @@ import { useTabBarSpace } from './_layout';
 import { fitText } from '@/src/fit-text';
 import { convertToPrimary, symbolFor, useExchangeRate } from '@/src/currency';
 import { runAudit, type Saving, type SavingConfidence } from '@/src/savings';
-import { LOCKED_LABEL, lockedCount, lockedValue, PRODUCTS, revealAudit } from '@/src/entitlements';
+import { LOCKED_LABEL, lockedCount, lockedValue, revealAudit } from '@/src/entitlements';
 import { usePurchases } from '@/src/purchases';
 import { UpgradeSheet } from '@/src/paywall';
 import {
@@ -460,7 +460,6 @@ export default function SavingsScreen() {
       )}
 
       <UpgradeSheet
-        product={PRODUCTS.pro}
         visible={upgrading}
         onClose={() => setUpgrading(false)}
         worth={behindWall}

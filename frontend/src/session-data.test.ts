@@ -31,8 +31,8 @@ import { KEPT_ON_SIGN_OUT, PURGED_ON_SIGN_OUT, purgeSessionData } from './sessio
  * human wrote this down and has to come back when it changes.
  */
 const EVERY_PERSISTED_KEY = [
-  'billing.devOwned.v1',
-  'billing.owned.v1',
+  'billing.devSub.v1',
+  'billing.sub.v1',
   'fx.usdinr.v1',
   'gmail.connection.v1',
   'gmail.mailboxes.v1',
@@ -72,7 +72,7 @@ describe('purgeSessionData', () => {
 
   it('purges the credentials-adjacent keys, not just preferences', () => {
     // The entitlement cache is the one that hands the next person a paid app.
-    expect(PURGED_ON_SIGN_OUT).toContain('billing.owned.v1');
+    expect(PURGED_ON_SIGN_OUT).toContain('billing.sub.v1');
     // Their own answers about their own spending.
     expect(PURGED_ON_SIGN_OUT).toContain('usage.answers.v1');
   });

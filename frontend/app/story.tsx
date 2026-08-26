@@ -23,7 +23,7 @@ import { BrandAvatar } from '@/src/ui';
 import { convertToPrimary, fmtMoney, symbolFor, useExchangeRate } from '@/src/currency';
 import { monthlyEquivalent } from '@/src/cycles';
 import { runAudit } from '@/src/savings';
-import { lockedCount, lockedValue, PRODUCTS, revealAudit } from '@/src/entitlements';
+import { lockedCount, lockedValue, revealAudit } from '@/src/entitlements';
 import { usePurchases } from '@/src/purchases';
 import { UpgradeSheet } from '@/src/paywall';
 import { buildStory, type Slide } from '@/src/story';
@@ -332,7 +332,6 @@ export default function StoryScreen() {
       </View>
 
       <UpgradeSheet
-        product={PRODUCTS.pro}
         visible={upgrading}
         onClose={() => setUpgrading(false)}
         worth={behindWall}

@@ -333,26 +333,33 @@ grant execute on function public.delete_me() to authenticated;
 
 
 -- ------------------------------------------------------------ entitlements --
--- What the user has actually bought, as verified by the store rather than
+-- What the user is actually subscribed to, as verified by the store rather than
 -- claimed by the app.
 --
--- `profiles.is_pro` came first and is a cache: the client used to write it after
--- a purchase, which is exactly the hole the column grant above closes. This
--- table is the server's own record, written only by the verify-purchase edge
--- function running as service_role. No client policy inserts, updates or deletes
--- here — reading your own row is all a client may do.
+-- `profiles.is_pro` came first and is now something narrower: the client used to
+-- write it after a purchase, which is exactly the hole the column grant above
+-- closes. This table is the server's own record, written only by the
+-- verify-purchase edge function running as service_role. No client policy
+-- inserts, updates or deletes here — reading your own row is all a client may do.
 --
--- Two products, so a boolean was never going to be enough:
---   scan_unlock  — one Gmail scan
---   pro_lifetime — the full savings audit, forever
+-- One subscription, `suborganizer_pro`, carrying two base plans (`monthly` and
+-- `yearly`) that grant identical access. It replaced two one-time products,
+-- `scan_unlock` and `pro_lifetime` — see the migration below, which is written
+-- to run against a database that already has the old shape.
+--
+-- The column that matters is `expires_at`. Everything else here existed for the
+-- one-time model; a subscription is the deadline, and a row without one would be
+-- a lifetime grant wearing a subscription's name.
 
 create table if not exists public.entitlements (
   user_id     uuid        not null references auth.users(id) on delete cascade,
-  product_id  text        not null check (product_id in ('scan_unlock', 'pro_lifetime')),
+  product_id  text        not null,
   platform    text        not null check (platform in ('play', 'apple')),
   /*
-   * The store's own id for this purchase — Play's orderId, Apple's
-   * originalTransactionId.
+   * The store's stable id for this subscription — Play's purchaseToken, Apple's
+   * originalTransactionId. Note *stable*: both survive a renewal, where Play's
+   * orderId does not, so keying on the order id would free the same subscription
+   * to be redeemed onto a second account every month.
    *
    * Unique across the table, which is what makes the whole thing idempotent:
    * replaying a receipt that has already been redeemed conflicts instead of
@@ -361,9 +368,39 @@ create table if not exists public.entitlements (
    * believing one.
    */
   transaction_id text     not null,
+  /* Which base plan was taken. Recorded for support; grants nothing extra. */
+  plan_id     text,
+  /*
+   * Play's own expiryTime, never computed here.
+   *
+   * Play already accounts for grace periods, account holds, refunds, plan
+   * changes and the user's timezone. Deriving this end from a period and a start
+   * date gets every one of those wrong, and each way of being wrong hands
+   * somebody free access.
+   *
+   * Nullable only so a human can grant access that does not end. Nothing in the
+   * purchase flow writes null.
+   */
+  expires_at  timestamptz,
   granted_at  timestamptz not null default now(),
   primary key (user_id, product_id)
 );
+
+-- Migration for databases created under the one-time model, where product_id
+-- carried a check constraint naming the two old products and neither of the two
+-- columns below existed. Safe to re-run, and safe on a fresh database where the
+-- create above already produced the right shape.
+alter table public.entitlements drop constraint if exists entitlements_product_id_check;
+alter table public.entitlements add column if not exists plan_id text;
+alter table public.entitlements add column if not exists expires_at timestamptz;
+
+-- The old products can no longer be granted. Existing rows, if any survived the
+-- period when nothing could be sold at all, are left in place rather than
+-- deleted: they are somebody's record of having paid, and this table is not the
+-- thing that decides what is unlocked today.
+alter table public.entitlements drop constraint if exists entitlements_product_known;
+alter table public.entitlements add constraint entitlements_product_known
+  check (product_id in ('suborganizer_pro', 'scan_unlock', 'pro_lifetime'));
 
 create unique index if not exists entitlements_transaction_idx
   on public.entitlements (platform, transaction_id);

@@ -2,6 +2,7 @@ import { greetingName } from './apple';
 import { advanceRenewal, anchorDayOf, currentRenewal } from './cycles';
 import type { Database } from './database.types';
 import { addDaysISO, daysUntilISO, toISODate } from './dates';
+import { SUBSCRIPTION_ID } from './entitlements';
 import { describeError, supabase } from './supabase';
 
 /** What the table itself accepts, as opposed to what callers hand us. */
@@ -165,17 +166,37 @@ export async function deleteAccount(): Promise<void> {
 }
 
 /**
- * Mirrors the store's answer onto the profile row.
+ * Hands a purchase token to the server and gets back a deadline.
  *
- * The durable record of a one-time purchase is Play's, not ours — this exists so
- * a fresh install is Pro before Play has been asked, and so Pro can be granted
- * by hand for a refund gone wrong. `false` is only ever used by the dev reset in
- * profile.tsx; nothing in the paid flow revokes anything.
+ * This replaces `setProFlag`, which did the opposite thing: it let the phone
+ * tell the server what it owned. `profiles.is_pro` is no longer writable by the
+ * client at all — schema.sql revokes the column — so the old call had already
+ * stopped working in production, silently, which is its own small lesson about
+ * grants that are only enforced server side.
+ *
+ * The token is a lookup key and nothing more. Nothing in it is believed: the
+ * function asks Google directly what it represents, and the caller's identity
+ * comes from the Authorization header rather than anything sent here, which is
+ * why one user cannot verify a receipt onto another user's account.
+ *
+ * Throwing is normal and survivable. Play saying the subscription is live is
+ * enough to unlock the app on its own — see purchases.tsx — so a failure here
+ * costs the exact expiry date until the next launch, not access.
  */
-export async function setProFlag(is_pro: boolean): Promise<void> {
-  const id = await currentUserId();
-  const { error } = await supabase.from('profiles').update({ is_pro }).eq('id', id);
-  if (error) throw new Error(describeError(error, 'Could not update your account.'));
+export async function verifySubscription(
+  token: string,
+  planId: string | null,
+): Promise<{ expiresAt: number | null }> {
+  const { data, error } = await supabase.functions.invoke('verify-purchase', {
+    body: { platform: 'play', productId: SUBSCRIPTION_ID, planId, token },
+  });
+
+  if (error) throw new Error(describeError(error, 'Could not verify your subscription.'));
+
+  const expiry = (data as { expiresAt?: unknown } | null)?.expiresAt;
+  // A subscription always has an end date; `null` here means the server granted
+  // access that does not expire, which only a human can arrange.
+  return { expiresAt: typeof expiry === 'number' ? expiry : null };
 }
 
 // ------------------------------------------------------------ subscriptions --
