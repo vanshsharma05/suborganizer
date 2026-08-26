@@ -2,7 +2,7 @@
  * Who is subscribed, for the rest of the app.
  *
  * Sits between billing.ts (the store) and the screens (which only ever ask
- * `pro` or `canScan`). Four things live here that do not belong in either:
+ * `pro`). Four things live here that do not belong in either:
  *
  *   Three sources that disagree. The store, the server and a local cache each
  *   have an opinion about whether this user is subscribed, and they are ranked
@@ -47,7 +47,6 @@ type PurchasesValue = {
   pro: boolean;
   /** When access runs out. Null when it does not, or is not known. */
   expiresAt: number | null;
-  canScan: boolean;
   /**
    * Whether paid content may be shown.
    *
@@ -267,10 +266,6 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
       plans,
       pro,
       expiresAt,
-      // The scan is part of the subscription now; there is no separate unlock to
-      // own. Kept as its own field because the scan screen asks a different
-      // question from the audit screens and should keep reading that way.
-      canScan: pro || !canSell,
       unlocked: pro || !canSell,
       canSell,
       ready,

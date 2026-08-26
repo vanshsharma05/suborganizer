@@ -6,10 +6,15 @@
  *   monthly — the audit, month to month
  *   yearly  — the same thing, cheaper per month
  *
- * Both grant exactly the same access: the Gmail scan, and every finding in the
- * savings audit in full. There is no cheaper tier and no separate scan unlock.
- * A two-rung ladder meant two paywalls, two pitches and two chances to lose
- * someone mid-decision, and the cheap rung was never a revenue line anyway.
+ * Both grant exactly the same access: every finding in the savings audit, in
+ * full. Nothing else is paid. Connecting Gmail, scanning it and importing what
+ * it finds are all free — charging for the step that fills the app with data is
+ * charging someone to set the app up, and the scan is also the half that has to
+ * work before anyone would believe the other.
+ *
+ * So the audit is the only thing sold, and it is sold against a number the user
+ * can already see: revealAudit gives one finding away and states the total value
+ * of the rest. There is no cheaper tier and no separate scan unlock.
  *
  * This file used to argue the opposite — that charging a monthly fee for an app
  * about monthly fees is a joke reviewers make first. That objection is real and

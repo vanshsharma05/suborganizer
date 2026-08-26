@@ -39,8 +39,6 @@ import {
 } from '@/src/gmail';
 import { CATEGORY_COLORS, theme } from '@/src/theme';
 import { BrandAvatar } from '@/src/ui';
-import { usePurchases } from '@/src/purchases';
-import { UpgradeSheet } from '@/src/paywall';
 
 type Phase = 'idle' | 'connecting' | 'scanning' | 'results' | 'importing';
 
@@ -70,7 +68,6 @@ export default function ScanScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { subs, refreshSubs } = useAuth();
-  const { canScan } = usePurchases();
 
   const unavailable = useMemo(() => gmailUnavailableReason(), []);
   const configured = unavailable === null;
@@ -109,7 +106,6 @@ export default function ScanScreen() {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [showUnsure, setShowUnsure] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [unlocking, setUnlocking] = useState(false);
 
   // Mutated rather than replaced so the running scan sees the change.
   const abortRef = useRef<{ cancelled: boolean }>({ cancelled: false });
@@ -227,18 +223,20 @@ export default function ScanScreen() {
   };
 
   /**
-   * The gate, in one place.
+   * No gate here, deliberately.
    *
-   * Connecting Gmail stays free, so the user grants access and sees the app is
-   * real before being asked for anything. The charge sits on the scan itself,
-   * which is the step that costs us API quota and the step whose value they can
-   * already picture.
+   * The scan is free for everyone: connecting Gmail, scanning it, and importing
+   * what it finds are the app doing its plain job, and charging for the step
+   * that fills the app with data is charging someone to set it up.
+   *
+   * The paywall lives on the savings audit instead — the Insights tab and the
+   * story — where the thing being sold is advice about money the user can see
+   * quantified before they decide. Scanning costs us Gmail API quota and the
+   * audit costs nothing to run, so this is the more expensive half to give
+   * away; it is given away anyway, because it is the half that has to work
+   * before anyone would believe the other.
    */
   const startScan = () => {
-    if (!canScan) {
-      setUnlocking(true);
-      return;
-    }
     void runScan();
   };
 
@@ -382,7 +380,6 @@ export default function ScanScreen() {
             onDepth={setDepth}
             onScan={startScan}
             lastScan={result?.scannedAt}
-            locked={!canScan}
           />
         )}
 
@@ -521,13 +518,6 @@ export default function ScanScreen() {
         </View>
       )}
 
-      <UpgradeSheet
-        visible={unlocking}
-        onClose={() => setUnlocking(false)}
-        // Straight into the scan they just paid for, rather than returning them
-        // to the button they already pressed.
-        onPurchased={() => void runScan()}
-      />
     </View>
   );
 }
@@ -664,14 +654,11 @@ function ScanSetup({
   onDepth,
   onScan,
   lastScan,
-  locked,
 }: {
   depth: ScanDepth;
   onDepth: (d: ScanDepth) => void;
   onScan: () => void;
   lastScan?: number;
-  /** True until the scan has been paid for. Changes the label, not the flow. */
-  locked: boolean;
 }) {
   return (
     <Animated.View entering={FadeInDown.duration(400)} style={s.card} testID="scan-setup">
@@ -705,10 +692,8 @@ function ScanSetup({
           end={{ x: 1, y: 1 }}
           style={s.primaryInner}
         >
-          <Ionicons name={locked ? 'lock-closed' : 'search'} size={17} color="#FFFFFF" />
-          {/* No price on the button. The store owns that number, and this label
-              renders long before the store has answered. */}
-          <Text style={s.primaryText}>{locked ? 'Unlock the scan' : 'Start scan'}</Text>
+          <Ionicons name="search" size={17} color="#FFFFFF" />
+          <Text style={s.primaryText}>Start scan</Text>
         </LinearGradient>
       </Pressable>
     </Animated.View>

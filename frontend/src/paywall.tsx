@@ -54,7 +54,6 @@ import { Press } from './motion';
 const POINTS: { icon: keyof typeof Ionicons.glyphMap; text: string }[] = [
   { icon: 'list', text: 'Every finding, with the arithmetic behind it' },
   { icon: 'navigate', text: 'Exactly what to change, and where to click' },
-  { icon: 'mail', text: 'Scans your Gmail receipts for ones you forgot' },
   { icon: 'trending-up', text: 'New findings as prices rise and trials convert' },
 ];
 
