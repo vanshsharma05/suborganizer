@@ -237,7 +237,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshUser, refreshSubs, refreshPriceChanges]);
 
-  const signInWithEmail = async (email: string, password: string) => {
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
@@ -246,9 +246,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // a timeout arrives here as the string "Aborted". Translate it, or the login
     // screen tells the user something meaningless about their password.
     if (error) throw new Error(describeError(error, 'Could not sign in.'));
-  };
+  }, []);
 
-  const signUpWithEmail = async (name: string, email: string, password: string) => {
+  const signUpWithEmail = useCallback(async (name: string, email: string, password: string) => {
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
       password,
@@ -262,9 +262,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // until the user clicks the link, so the caller must say so rather than
     // silently appearing to do nothing.
     return { needsConfirmation: !data.session };
-  };
+  }, []);
 
-  const signInWithGoogle = async () => {
+  const signInWithGoogle = useCallback(async () => {
     const redirectTo = AuthSession.makeRedirectUri({
       scheme: appScheme(),
       path: 'auth-callback',
@@ -285,12 +285,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (result.type !== 'success') return; // user dismissed the sheet
 
     // PKCE: the redirect carries a one-time code, which we trade for a session.
-    const code = new URL(result.url).searchParams.get('code');
+    const params = new URL(result.url).searchParams;
+
+    /*
+     * Google says why it refused; we used to throw that away.
+     *
+     * A denied consent, a blocked app or a misconfigured client all come back as
+     * `?error=...&error_description=...` with no code, and the old line reported
+     * every one of them as "No auth code returned from Google" — which reads
+     * like our bug and tells the user nothing they can act on.
+     */
+    const oauthError = params.get('error_description') ?? params.get('error');
+    if (oauthError) throw new Error(oauthError);
+
+    const code = params.get('code');
     if (!code) throw new Error('No auth code returned from Google');
 
     const { error: exchangeError } = await supabase.auth.exchangeCodeForSession(code);
     if (exchangeError) throw new Error(describeError(exchangeError, 'Google sign-in failed.'));
-  };
+  }, []);
 
   /**
    * Sign in with Apple.
@@ -306,7 +319,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * replayed into another. Sending the same value to both sides would verify
    * happily and prove nothing.
    */
-  const signInWithApple = async () => {
+  const signInWithApple = useCallback(async () => {
     // randomUUID is a v4 UUID: 122 bits of entropy, far past what a one-shot
     // nonce needs, and no encoding decisions to get wrong on the way to Apple.
     const rawNonce = Crypto.randomUUID();
@@ -354,7 +367,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await setDisplayName(name).catch(() => {});
       setUser((u) => (u ? { ...u, name } : u));
     }
-  };
+  }, []);
 
   /**
    * Sends the recovery email.
@@ -368,7 +381,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    * the verifier on this device, so the reset has to be completed on the phone
    * that asked for it — which is also what stops a forwarded email working.
    */
-  const resetPassword = async (email: string) => {
+  const resetPassword = useCallback(async (email: string) => {
     const redirectTo = AuthSession.makeRedirectUri({
       scheme: appScheme(),
       path: 'reset-password',
@@ -378,14 +391,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // A missing account is not reported by Supabase either, so anything arriving
     // here is a transport or configuration failure and is worth surfacing.
     if (error) throw new Error(describeError(error, 'Could not send the reset email.'));
-  };
+  }, []);
 
-  const updatePassword = async (password: string) => {
+  const updatePassword = useCallback(async (password: string) => {
     const { error } = await supabase.auth.updateUser({ password });
     if (error) throw new Error(describeError(error, 'Could not set that password.'));
-  };
+  }, []);
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     // Drop the Gmail grant too — leaving a token that can read someone's inbox
     // on a signed-out device is not a trade worth making for convenience.
     await disconnectGmail().catch(() => {});
@@ -410,37 +423,57 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSubsError(null);
     setSubsLoading(true);
     setPriceChanges([]);
-  };
+  }, []);
 
-  const setPro = (v: boolean) => setUser((u) => (u ? { ...u, is_pro: v } : u));
+  const setPro = useCallback((v: boolean) => {
+    setUser((u) => (u ? { ...u, is_pro: v } : u));
+  }, []);
 
-  return (
-    <Ctx.Provider
-      value={{
-        user,
-        loading,
-        signInWithEmail,
-        signUpWithEmail,
-        signInWithGoogle,
-        signInWithApple,
-        resetPassword,
-        updatePassword,
-        logout,
-        refreshUser,
-        subs,
-        refreshSubs,
-        subsError,
-        subsLoading,
-        reminders,
-        refreshReminders,
-        priceChanges,
-        refreshPriceChanges,
-        setPro,
-      }}
-    >
-      {children}
-    </Ctx.Provider>
+  /*
+   * Memoised, because this object is what every screen in the app subscribes to.
+   *
+   * It used to be an inline literal, so a new one was built on every render of
+   * this provider — and the provider re-renders on every setUser, setSubs,
+   * setPriceChanges, setSubsError and setSubsLoading. A context value that
+   * changes identity re-renders every consumer whether or not the field they
+   * read changed, so applying twenty subscriptions from a Gmail scan re-rendered
+   * the entire tree twenty times over, and the `reminders` useMemo above was
+   * defeated by the object carrying it.
+   *
+   * The handlers are useCallback for the same reason: one unstable function in
+   * here would undo the memo on its own.
+   */
+  const value = useMemo(
+    () => ({
+      user,
+      loading,
+      signInWithEmail,
+      signUpWithEmail,
+      signInWithGoogle,
+      signInWithApple,
+      resetPassword,
+      updatePassword,
+      logout,
+      refreshUser,
+      subs,
+      refreshSubs,
+      subsError,
+      subsLoading,
+      reminders,
+      refreshReminders,
+      priceChanges,
+      refreshPriceChanges,
+      setPro,
+    }),
+    [
+      user, loading, subs, subsError, subsLoading, reminders, priceChanges,
+      signInWithEmail, signUpWithEmail, signInWithGoogle, signInWithApple,
+      resetPassword, updatePassword, logout, refreshUser, refreshSubs,
+      refreshReminders, refreshPriceChanges, setPro,
+    ],
   );
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
 export function useAuth() {
