@@ -202,9 +202,25 @@ create table if not exists public.price_changes (
   user_id         uuid          not null references auth.users(id) on delete cascade,
   old_amount      numeric(12,2) not null,
   new_amount      numeric(12,2) not null,
+  /*
+   * Two amounts need two currencies.
+   *
+   * With one column, a row where the user corrected the currency described two
+   * different currencies under one label, and every reader compared the pair as
+   * if they were the same money: $9.99 -> ₹799 read as a 7898% rise. `currency`
+   * is the new one; `old_currency` is what `old_amount` was in.
+   *
+   * Nullable only for rows written before this existed, where the answer is
+   * genuinely unknown. Readers treat null as "unchanged", which is what those
+   * rows were built on. See supabase/migrations/20260830_price_change_currency.sql.
+   */
+  old_currency    text,
   currency        text          not null,
   changed_at      timestamptz   not null default now()
 );
+
+alter table public.price_changes add column if not exists old_currency text;
+update public.price_changes set old_currency = currency where old_currency is null;
 
 -- Not for a query: nothing reads this table by subscription_id. It exists for
 -- the `on delete cascade` above — Postgres does not index a foreign key column
@@ -243,11 +259,16 @@ set search_path = ''
 as $$
 begin
   -- `is distinct from` rather than <> so a null on either side still compares.
-  if new.amount is distinct from old.amount then
+  --
+  -- Currency is part of the test, not just the payload: changing ₹649 to $649
+  -- leaves the number alone and is an 84x change to what the user pays, and
+  -- used to log nothing at all.
+  if new.amount is distinct from old.amount
+     or new.currency is distinct from old.currency then
     insert into public.price_changes
-      (subscription_id, user_id, old_amount, new_amount, currency)
+      (subscription_id, user_id, old_amount, new_amount, old_currency, currency)
     values
-      (new.id, new.user_id, old.amount, new.amount, new.currency);
+      (new.id, new.user_id, old.amount, new.amount, old.currency, new.currency);
   end if;
 
   return new;
@@ -257,7 +278,7 @@ $$;
 drop trigger if exists subscriptions_log_price_change on public.subscriptions;
 
 create trigger subscriptions_log_price_change
-  after update of amount on public.subscriptions
+  after update of amount, currency on public.subscriptions
   for each row execute function public.log_price_change();
 
 

@@ -52,6 +52,8 @@ type PriceChangeRow = {
   user_id: string;
   old_amount: number;
   new_amount: number;
+  /** What old_amount was in. Null on rows written before the column existed. */
+  old_currency: string | null;
   currency: string;
   changed_at: string;
 };

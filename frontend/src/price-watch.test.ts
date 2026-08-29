@@ -29,6 +29,44 @@ function change(over: Partial<PriceChange> = {}): PriceChange {
 }
 
 describe('findPriceRises', () => {
+  /**
+   * The one that used to produce a headline number out of nothing.
+   *
+   * A USD receipt misread by the Gmail scan, then corrected by the user, moves
+   * amount and currency in a single edit. Subtracting 9.99 from 799 and calling
+   * the result a 7898% rise is not a rounding error — it is the app being
+   * confidently wrong about money on the screen it sells.
+   */
+  it('ignores a row where the currency changed, rather than comparing across it', () => {
+    const rises = findPriceRises(
+      [change({ old_amount: 9.99, old_currency: 'USD', new_amount: 799, currency: 'INR' })],
+      [sub()],
+    );
+
+    expect(rises).toEqual([]);
+  });
+
+  /** The reverse direction, which subtraction alone would have let through. */
+  it('ignores a currency change even when the number happens to fall', () => {
+    const rises = findPriceRises(
+      [change({ old_amount: 799, old_currency: 'INR', new_amount: 9.99, currency: 'USD' })],
+      [sub()],
+    );
+
+    expect(rises).toEqual([]);
+  });
+
+  /**
+   * Rows written before old_currency existed carry null, and they predate any
+   * currency change being recorded at all — so unchanged is the correct reading,
+   * and treating null as "unknown, skip" would silently drop real history.
+   */
+  it('treats a missing old_currency as unchanged', () => {
+    const [rise] = findPriceRises([change({ old_currency: null })], [sub()]);
+
+    expect(rise.delta).toBe(150);
+  });
+
   it('reports an increase with percent and annual impact', () => {
     const [rise] = findPriceRises([change()], [sub()]);
 

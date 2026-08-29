@@ -26,7 +26,7 @@ if (!url || !anonKey) {
  * app came to sit on its loading spinner after a working morning: the token
  * refresh on a cold start never resolved, so nothing downstream of it ever ran.
  *
- * 20s is past the point where any of these calls is still worth waiting for.
+ * 30s is past the point where any of these calls is still worth waiting for.
  */
 const REQUEST_TIMEOUT_MS = 30_000;
 

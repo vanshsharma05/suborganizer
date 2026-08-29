@@ -58,6 +58,16 @@ export type PriceChange = {
   subscription_id: string;
   old_amount: number;
   new_amount: number;
+  /**
+   * What `old_amount` was denominated in.
+   *
+   * Absent on rows written before the column existed, where it is genuinely
+   * unknown; readers treat that as "same as `currency`". When it differs from
+   * `currency`, the two amounts are not comparable and the row is a currency
+   * correction rather than a price change. See price-watch.ts.
+   */
+  old_currency?: string | null;
+  /** The currency `new_amount` is in, and the subscription's currency now. */
   currency: string;
   changed_at: string;
 };
@@ -352,7 +362,7 @@ export async function keepSubscription(sub: Subscription): Promise<Subscription>
 export async function listPriceChanges(limit = 50): Promise<PriceChange[]> {
   const { data, error } = await supabase
     .from('price_changes')
-    .select('id, subscription_id, old_amount, new_amount, currency, changed_at')
+    .select('id, subscription_id, old_amount, new_amount, old_currency, currency, changed_at')
     .order('changed_at', { ascending: false })
     .limit(limit);
   if (error) throw new Error(describeError(error, 'Could not load price changes.'));

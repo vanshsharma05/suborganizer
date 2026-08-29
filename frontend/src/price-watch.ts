@@ -58,6 +58,25 @@ export function findPriceRises(
     // A cancelled subscription's old price rise is history, not a decision.
     if (sub.status === 'cancelled') continue;
 
+    /*
+     * Two amounts in different currencies are not a price change.
+     *
+     * The Gmail scan guesses a currency from a receipt and sometimes guesses
+     * wrong; the user corrects it, and that single edit moves both the amount
+     * and the currency. Subtracting one from the other then produces a number
+     * with no meaning: $9.99 corrected to ₹799 is not a 7898% rise, it is the
+     * same subscription described properly for the first time.
+     *
+     * Skipped rather than converted. Converting would need the exchange rate on
+     * the day of the change, which is not stored and cannot be recovered, and a
+     * plausible-looking wrong number is worse here than no number at all.
+     *
+     * `old_currency` is absent on rows written before the column existed. Those
+     * predate any currency being recorded, so unchanged is the correct reading.
+     */
+    const oldCurrency = change.old_currency ?? change.currency;
+    if (oldCurrency !== change.currency) continue;
+
     const delta = change.new_amount - change.old_amount;
     if (delta <= 0) continue;
     if (change.old_amount <= 0) continue;
