@@ -462,3 +462,70 @@ describe('dismissed findings', () => {
     expect(empty.totalAnnual).toBe(plain.totalAnnual);
   });
 });
+
+describe('currency in the audit', () => {
+  const usdRate = 84;
+  const convert = (amount: number, from: string | undefined, to: string): number => {
+    const f = (from ?? 'INR').toUpperCase();
+    const t = to.toUpperCase();
+    if (f === t) return amount;
+    const inr = f === 'USD' ? amount * usdRate : amount;
+    return t === 'USD' ? inr / usdRate : inr;
+  };
+
+  /**
+   * The noise floor is 100 rupees. Tested against a raw annualSaving it read as
+   * "100 of whatever this is", so a $99-a-year saving -- about ₹8,300, likely
+   * the largest finding in the whole audit -- was compared as 99 < 100 and
+   * dropped without a word.
+   */
+  it('does not discard a large dollar saving as noise', () => {
+    // Paused, so this is a `dormant` finding -- deliberately not the trial
+    // check, which is exempt from the floor and would pass either way.
+    // $7/month is $84 a year: under the bare 100, and about ₹7,000.
+    const s = sub({
+      id: 'adobe', name: 'Adobe', amount: 7, currency: 'USD',
+      billing_cycle: 'monthly', status: 'paused',
+    });
+
+    const audit = runAudit([s], [], { today: TODAY, primaryCurrency: 'INR', convert });
+
+    expect(audit.savings.map((f) => f.kind)).toContain('dormant');
+    expect(Math.round(audit.totalAnnual)).toBe(7 * 12 * usdRate);
+  });
+
+  /** The floor still has to do its job in the user's own currency. */
+  it('still discards a genuinely trivial saving', () => {
+    const s = sub({
+      id: 'tiny', name: 'Tiny', amount: 5, currency: 'INR',
+      billing_cycle: 'yearly', status: 'paused',
+    });
+
+    const audit = runAudit([s], [], { today: TODAY, primaryCurrency: 'INR', convert });
+    expect(audit.savings).toHaveLength(0);
+  });
+
+  /**
+   * Overlap names the subscription you would realistically drop, so the ranking
+   * has to know which is actually cheaper. Comparing raw amounts made $15.49
+   * "cheaper" than ₹299 and named the wrong service.
+   */
+  it('ranks an overlap by real cost, not by raw number', () => {
+    const netflix = sub({
+      id: 'netflix', name: 'Netflix', amount: 15.49, currency: 'USD',
+      billing_cycle: 'monthly', category: 'Entertainment', status: 'active',
+    });
+    const hotstar = sub({
+      id: 'hotstar', name: 'JioHotstar', amount: 299, currency: 'INR',
+      billing_cycle: 'monthly', category: 'Entertainment', status: 'active',
+    });
+
+    const audit = runAudit([netflix, hotstar], [], {
+      today: TODAY, primaryCurrency: 'INR', convert,
+    });
+    const overlap = audit.savings.find((s) => s.kind === 'overlap');
+
+    // $15.49 is about ₹1,300 a month; ₹299 is the one someone drops.
+    expect(overlap?.sub.name).toBe('JioHotstar');
+  });
+});

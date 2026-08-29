@@ -72,8 +72,18 @@ export type Saving = {
  * Below this a finding is noise. Telling someone they can save ₹40 a year costs
  * more attention than it returns, and a list padded with trivia makes the
  * genuinely large findings harder to see.
+ *
+ * **Denominated in rupees, and applied in the user's primary currency.** It used
+ * to be tested against `annualSaving` directly, at six separate call sites, with
+ * no regard for what that amount was in — so a saving of $99 a year, which is
+ * about ₹8,300, was compared as `99 < 100` and dropped. The largest finding in
+ * an audit could disappear for being quoted in dollars, and the user was never
+ * told anything had been withheld.
+ *
+ * Now converted once in runAudit, which is also the only place that knows the
+ * primary currency and the rate.
  */
-const MIN_ANNUAL_SAVING = 100;
+const MIN_ANNUAL_SAVING_INR = 100;
 
 // ------------------------------------------------------------------ checks --
 
@@ -99,7 +109,6 @@ function checkAnnualSwitch(sub: Subscription, today: Date): Saving | null {
   if (drift > 0.25) return null;
 
   const annualSaving = paidMonthly * 12 - plan.yearly;
-  if (annualSaving < MIN_ANNUAL_SAVING) return null;
 
   return {
     id: `annual-switch:${sub.id}`,
@@ -130,7 +139,6 @@ function checkBundled(sub: Subscription, today: Date): Saving | null {
   if (!bundles.length) return null;
 
   const annualSaving = monthlyEquivalent(sub.amount, sub.billing_cycle) * 12;
-  if (annualSaving < MIN_ANNUAL_SAVING) return null;
 
   const names = bundles.map((b) => `${b.provider} ${b.plan}`).join(', ');
 
@@ -186,7 +194,19 @@ function checkTrialConverting(sub: Subscription, today: Date): Saving | null {
  * Netflix and Prime. The saving quoted is the cheaper of the two, because that
  * is the one someone would realistically drop.
  */
-function checkOverlaps(subs: Subscription[]): Saving[] {
+function checkOverlaps(
+  subs: Subscription[],
+  /**
+   * Monthly cost in the user's primary currency.
+   *
+   * The ranking below decides which of two subscriptions to suggest dropping,
+   * and it used to compare raw amounts: Netflix at $15.49 against JioHotstar at
+   * ₹299 made Netflix "the cheaper one", because 15.49 is less than 299. The
+   * recommendation then named the wrong service — and the whole point of this
+   * finding is that it names the one you would realistically give up.
+   */
+  monthlyInPrimary: (sub: Subscription) => number,
+): Saving[] {
   const byCategory = new Map<string, Subscription[]>();
 
   for (const s of subs) {
@@ -203,16 +223,11 @@ function checkOverlaps(subs: Subscription[]): Saving[] {
     if (list.length < 2) continue;
 
     // Annual cost each, most expensive first — the cheapest is the candidate.
-    const ranked = [...list].sort(
-      (a, b) =>
-        monthlyEquivalent(b.amount, b.billing_cycle) -
-        monthlyEquivalent(a.amount, a.billing_cycle),
-    );
+    const ranked = [...list].sort((a, b) => monthlyInPrimary(b) - monthlyInPrimary(a));
     const keep = ranked[0];
     const drop = ranked[ranked.length - 1];
 
     const annualSaving = monthlyEquivalent(drop.amount, drop.billing_cycle) * 12;
-    if (annualSaving < MIN_ANNUAL_SAVING) continue;
 
     out.push({
       id: `overlap:${drop.id}`,
@@ -251,7 +266,6 @@ function checkPriceRises(changes: PriceChange[], subs: Subscription[]): Saving[]
     if (delta <= 0) continue;
 
     const annualSaving = monthlyEquivalent(delta, sub.billing_cycle) * 12;
-    if (annualSaving < MIN_ANNUAL_SAVING) continue;
 
     out.push({
       id: `rise:${change.id}`,
@@ -290,7 +304,6 @@ function checkUnused(sub: Subscription, usage: UsageLog | undefined, today: Date
   const since = unusedFor(usage, sub.id, today) ?? 0;
   const months = Math.max(1, Math.round(since / 30));
   const annualSaving = monthlyEquivalent(sub.amount, sub.billing_cycle) * 12;
-  if (annualSaving < MIN_ANNUAL_SAVING) return null;
 
   return {
     id: `unused:${sub.id}`,
@@ -319,7 +332,6 @@ function checkDormant(sub: Subscription): Saving | null {
   if (sub.status !== 'paused') return null;
 
   const annualSaving = monthlyEquivalent(sub.amount, sub.billing_cycle) * 12;
-  if (annualSaving < MIN_ANNUAL_SAVING) return null;
 
   // A paused row still exists at the merchant — pausing here is bookkeeping.
   return {
@@ -386,8 +398,14 @@ export function runAudit(
   const primary = (options.primaryCurrency ?? 'INR').toUpperCase();
   const convert = options.convert ?? ((amount) => amount);
 
+  const inPrimary = (amount: number, from: string | undefined): number =>
+    convert(amount, from, primary);
+
+  const monthlyInPrimary = (sub: Subscription): number =>
+    inPrimary(monthlyEquivalent(sub.amount, sub.billing_cycle), sub.currency);
+
   const savings: Saving[] = [
-    ...checkOverlaps(subs),
+    ...checkOverlaps(subs, monthlyInPrimary),
     ...checkPriceRises(changes, subs),
   ];
 
@@ -403,12 +421,29 @@ export function runAudit(
     savings.push(...found);
   }
 
+  /*
+   * The noise floor, applied once and in one currency.
+   *
+   * Before the dedupe, which is where it used to sit in effect — each check
+   * returned null below the threshold, so the dedupe only ever saw findings
+   * that had passed it. Filtering after would change behaviour: a subscription
+   * whose best finding is trivial would lose its runner-up too.
+   *
+   * `trial-converting` is exempt by design. Cancelling before a trial converts
+   * costs nothing, so even a small one is money the user actively chose not to
+   * spend, and it is the most time-critical thing the audit finds.
+   */
+  const floor = inPrimary(MIN_ANNUAL_SAVING_INR, 'INR');
+  const worthShowing = savings.filter(
+    (s) => s.kind === 'trial-converting' || inPrimary(s.annualSaving, s.currency) >= floor,
+  );
+
   // One finding per subscription. Several checks can fire on the same row, and
   // a list that says "cancel Netflix" three ways looks broken — and worse, the
   // total would count the same rupees more than once.
   const dismissed = options.dismissed;
   const best = new Map<string, Saving>();
-  for (const s of savings) {
+  for (const s of worthShowing) {
     // Before the dedupe, not after. Dismissing the winner for a subscription
     // should reveal the runner-up rather than silence that subscription
     // entirely — someone who has ruled out the bundle may still want to know
@@ -420,16 +455,12 @@ export function runAudit(
 
   const deduped = [...best.values()].sort(
     (a, b) =>
-      convert(b.annualSaving, b.currency, primary) -
-      convert(a.annualSaving, a.currency, primary),
+      inPrimary(b.annualSaving, b.currency) - inPrimary(a.annualSaving, a.currency),
   );
 
   return {
     savings: deduped,
-    totalAnnual: deduped.reduce(
-      (sum, s) => sum + convert(s.annualSaving, s.currency, primary),
-      0,
-    ),
+    totalAnnual: deduped.reduce((sum, s) => sum + inPrimary(s.annualSaving, s.currency), 0),
     currency: primary,
     certainCount: deduped.filter((s) => s.confidence === 'certain').length,
   };
