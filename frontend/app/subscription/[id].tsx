@@ -438,7 +438,13 @@ function Form({
               a form into an object you are building. */}
           <Reveal>
             <View style={[s.preview, { borderColor: accent + '33' }]}>
-              <BrandAvatar sub={{ name: name || 'New', domain: domain || undefined }} size={52} />
+              {/* Same fallback as the title beside it. It used to be 'New',
+                  which drew an "N" next to the words "Untitled subscription" and
+                  read as a half-filled Netflix. */}
+              <BrandAvatar
+                sub={{ name: name.trim() || 'Untitled subscription', domain: domain || undefined }}
+                size={52}
+              />
               <View style={{ flex: 1 }}>
                 <Text style={s.previewName} numberOfLines={1}>
                   {name.trim() || 'Untitled subscription'}
@@ -576,6 +582,10 @@ function Form({
                   key={c}
                   onPress={() => setCategory(c)}
                   scale={0.94}
+                  // A chip is a toggle, and a toggle is one of the few things
+                  // worth feeling: the tap changes state rather than opening
+                  // something, and the change is small enough to miss visually.
+                  haptic="selection"
                   testID={`form-cat-${c}`}
                 >
                   <View style={[s.cat, on && { backgroundColor: colour, borderColor: colour }]}>

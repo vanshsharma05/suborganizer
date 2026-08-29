@@ -33,7 +33,7 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import { theme } from '@/src/theme';
 import { useAuth } from '@/src/auth-context';
-import { Badge, BrandAvatar, Button, Card, EmptyState, formatMoney } from '@/src/ui';
+import { Badge, BrandAvatar, Button, Card, EmptyState, StatusBarScrim, formatMoney } from '@/src/ui';
 import { CountUp, groupDigits, Press, Reveal, Skeleton } from '@/src/motion';
 import { useTabBarSpace } from './_layout';
 import { fitText } from '@/src/fit-text';
@@ -216,6 +216,7 @@ export default function SavingsScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.color.surface }}>
+      <StatusBarScrim />
       <ScrollView
         contentContainerStyle={{ paddingTop: insets.top + 16, paddingBottom: tabBarSpace + 24 }}
         refreshControl={

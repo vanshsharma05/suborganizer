@@ -15,6 +15,7 @@ import {
   ActivityIndicator, StyleSheet, Text, TextInput, View,
   type StyleProp, type ViewStyle,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -167,10 +168,21 @@ export function Button({
     </>
   );
 
+  /*
+   * The horizontal padding belongs to the pill, not to the Press around it.
+   *
+   * It used to sit on `shape`, which Press took, while the gradient underneath
+   * reset it to zero — so the coloured pill was drawn exactly as wide as the
+   * glyphs, with the touch target 36pt wider than the thing you could see.
+   * Full-width buttons hid the bug, because `stretch` fills the row whatever the
+   * padding says. Only `full={false}` showed it: "Scan Gmail" on the two empty
+   * states read as a label spilling out of its own background.
+   */
+  const padX = size === 'lg' ? 24 : 18;
+
   const shape: ViewStyle = {
     height,
     borderRadius: theme.radius.pill,
-    paddingHorizontal: size === 'lg' ? 24 : 18,
     alignSelf: full ? 'stretch' : 'flex-start',
   };
 
@@ -178,7 +190,10 @@ export function Button({
     <Press
       onPress={onPress}
       disabled={disabled || loading}
-      haptic={variant === 'primary' ? 'medium' : 'light'}
+      // Only the primary button earns a buzz. A secondary or ghost button is
+      // usually "cancel", "not now" or a link, and confirming those by touch is
+      // how an app ends up vibrating at everything.
+      haptic={variant === 'primary' ? 'medium' : 'none'}
       testID={testID}
       // `sm` is drawn at 38 so it can sit inside a row without dominating it.
       // The finger still gets 44.
@@ -194,14 +209,14 @@ export function Button({
           colors={gradient}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
-          style={[btn.inner, shape, { paddingHorizontal: 0 }]}
+          style={[btn.inner, shape, { paddingHorizontal: padX }]}
         >
           {inner}
         </LinearGradient>
       ) : (
         <View
           style={[
-            btn.inner, shape, { paddingHorizontal: 0, backgroundColor: flat },
+            btn.inner, shape, { paddingHorizontal: padX, backgroundColor: flat },
             variant === 'ghost' && { borderWidth: 1.5, borderColor: theme.color.borderStrong },
           ]}
         >
@@ -236,6 +251,43 @@ const btn = StyleSheet.create({
     textShadowRadius: 3,
   },
 });
+
+/**
+ * An opaque strip behind the status bar.
+ *
+ * Three screens — Account, Savings and Calendar — put the top inset on the
+ * scroll content rather than on a pinned header, which is correct for the
+ * resting state and wrong the moment anyone scrolls: the rows travel up under a
+ * transparent status bar and the clock lands on top of whatever row is passing.
+ * On the Account screen that was the Currency row, with the time printed
+ * straight through "Indian Rupee".
+ *
+ * Painted rather than blurred, deliberately. expo-blur was removed from the app
+ * for weighing more than it earned, and a blur here would be the only frosted
+ * surface in a design that is otherwise flat colour.
+ *
+ * Nothing on a screen without a top inset, so it costs nothing where it is not
+ * needed.
+ */
+export function StatusBarScrim({ color = theme.color.surface }: { color?: string }) {
+  const insets = useSafeAreaInsets();
+  if (insets.top === 0) return null;
+
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        height: insets.top,
+        backgroundColor: color,
+        zIndex: 5,
+      }}
+    />
+  );
+}
 
 /** The HIG floor for anything a finger has to land on. */
 const MIN_TARGET = 44;

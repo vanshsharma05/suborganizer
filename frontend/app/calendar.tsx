@@ -19,7 +19,7 @@ import { format, isToday } from 'date-fns';
 import { theme } from '@/src/theme';
 import { useAuth } from '@/src/auth-context';
 import {
-  Badge, BrandAvatar, EmptyState, IconButton, Stat, formatMoney, formatMoneyRounded,
+  Badge, BrandAvatar, EmptyState, IconButton, Stat, StatusBarScrim, formatMoney, formatMoneyRounded,
 } from '@/src/ui';
 import { Press, Reveal } from '@/src/motion';
 import { convertToPrimary, useExchangeRate } from '@/src/currency';
@@ -106,6 +106,7 @@ export default function CalendarScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.color.surface }}>
+      <StatusBarScrim />
       <ScrollView
         contentContainerStyle={{
           paddingTop: insets.top + 16, paddingBottom: insets.bottom + 32, paddingHorizontal: 20,

@@ -26,7 +26,7 @@ import { resetStory } from '@/src/story-storage';
 import { usePurchases } from '@/src/purchases';
 import { UpgradeSheet } from '@/src/paywall';
 import { disconnectGmail, listMailboxes, mailboxLabel, type Mailbox } from '@/src/gmail';
-import { IconButton, Stat } from '@/src/ui';
+import { IconButton, Stat, StatusBarScrim } from '@/src/ui';
 import { Press, Reveal } from '@/src/motion';
 
 const SUPPORT_EMAIL = 'taskteamprosupport@gmail.com';
@@ -407,6 +407,7 @@ export default function ProfileScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: theme.color.surface }}>
+      <StatusBarScrim />
       <ScrollView
         contentContainerStyle={{
           paddingTop: insets.top + 16, paddingBottom: insets.bottom + 32, paddingHorizontal: 20,

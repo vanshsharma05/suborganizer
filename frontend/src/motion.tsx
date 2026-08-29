@@ -68,19 +68,29 @@ export function tapFeedback(kind: 'light' | 'medium' | 'selection'): void {
 // ------------------------------------------------------------------- press --
 
 /**
- * The standard touch response: a small, fast scale-down and a tick of haptic.
+ * The standard touch response: a small, fast scale-down, and haptics on request.
  *
  * The scale is deliberately slight. Anything past about 4% reads as the button
  * being pushed away rather than pressed, and on a large card it looks like the
  * layout is collapsing. Haptics fire on press-in, not on release, because the
  * point is to confirm the touch registered — by release the user already knows.
+ *
+ * **Haptics default to 'none', and that default is the whole point.** This used
+ * to default to 'light', which meant all 84 pressables in the app buzzed: every
+ * card, every settings row, every category chip, every back arrow. A phone that
+ * vibrates at every touch is not giving feedback, it is making noise — the
+ * signal only means something if most taps are silent.
+ *
+ * Ask for one only where the tap *commits* to something: a primary button, a
+ * toggle changing state ('selection'), a destructive confirmation. Navigating,
+ * opening a row and scrolling a list get nothing.
  */
 export function Press({
   onPress,
   children,
   style,
   scale = 0.97,
-  haptic = 'light',
+  haptic = 'none',
   disabled,
   hitSlop,
   accessibilityLabel,
