@@ -19,10 +19,10 @@ import { format, isToday } from 'date-fns';
 import { theme } from '@/src/theme';
 import { useAuth } from '@/src/auth-context';
 import {
-  Badge, BrandAvatar, EmptyState, IconButton, Stat, StatusBarScrim, formatMoney, formatMoneyRounded,
+  Badge, BrandAvatar, EmptyState, IconButton, Stat, StatusBarScrim,
 } from '@/src/ui';
 import { Press, Reveal } from '@/src/motion';
-import { convertToPrimary, useExchangeRate } from '@/src/currency';
+import { fmtMoney, convertToPrimary, useExchangeRate } from '@/src/currency';
 import { currentRenewal } from '@/src/cycles';
 import { daysUntilISO, parseISODate, toISODate } from '@/src/dates';
 import type { Subscription } from '@/src/api';
@@ -134,8 +134,8 @@ export default function CalendarScreen() {
         <Text style={s.title}>Upcoming{'\n'}renewals</Text>
 
         <Reveal delay={60} style={s.summary}>
-          <Stat label="Next 7 days" value={formatMoneyRounded(total7, primary)} tone="brand" />
-          <Stat label="Next 30 days" value={formatMoneyRounded(total30, primary)} />
+          <Stat label="Next 7 days" value={fmtMoney(total7, primary, { compact: true })} tone="brand" />
+          <Stat label="Next 30 days" value={fmtMoney(total30, primary, { compact: true })} />
         </Reveal>
 
         {groups.map((g, gi) => (
@@ -143,7 +143,7 @@ export default function CalendarScreen() {
             <View style={s.monthHead}>
               <Text style={s.monthLabel}>{g.label}</Text>
               <View style={s.monthRule} />
-              <Text style={s.monthTotal}>{formatMoneyRounded(g.total, primary)}</Text>
+              <Text style={s.monthTotal}>{fmtMoney(g.total, primary, { compact: true })}</Text>
             </View>
 
             {g.items.map(({ sub, renewal }, i) => {
@@ -186,7 +186,7 @@ export default function CalendarScreen() {
                             <Text style={s.name} numberOfLines={1}>{sub.name}</Text>
                             <Text style={s.category}>{sub.category}</Text>
                           </View>
-                          <Text style={s.amount}>{formatMoney(sub.amount, sub.currency)}</Text>
+                          <Text style={s.amount}>{fmtMoney(sub.amount, sub.currency)}</Text>
                         </View>
                       </View>
                     </View>

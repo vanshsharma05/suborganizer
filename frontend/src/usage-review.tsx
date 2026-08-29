@@ -22,11 +22,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import Animated, { FadeIn, SlideInDown } from 'react-native-reanimated';
 
 import { theme } from './theme';
-import { BrandAvatar, Button, formatMoney } from './ui';
+import { BrandAvatar, Button } from './ui';
 import { Press } from './motion';
 import { monthlyEquivalent } from './cycles';
 import type { Subscription } from './api';
 import { record, writeUsage, type UsageLog } from './usage';
+import { fmtMoney } from './currency';
 
 function UsageReviewInner({
   visible,
@@ -116,7 +117,7 @@ function UsageReviewInner({
               <BrandAvatar sub={sub} size={64} />
               <Text style={s.name} numberOfLines={2}>{sub.name}</Text>
               <Text style={s.cost}>
-                {formatMoney(monthlyEquivalent(sub.amount, sub.billing_cycle), sub.currency)}
+                {fmtMoney(monthlyEquivalent(sub.amount, sub.billing_cycle), sub.currency)}
                 <Text style={s.per}> a month</Text>
               </Text>
               <Text style={s.question}>Have you used this in the last month?</Text>

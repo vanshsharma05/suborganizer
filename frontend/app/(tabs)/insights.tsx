@@ -33,11 +33,11 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 
 import { theme } from '@/src/theme';
 import { useAuth } from '@/src/auth-context';
-import { Badge, BrandAvatar, Button, Card, EmptyState, StatusBarScrim, formatMoney } from '@/src/ui';
+import { Badge, BrandAvatar, Button, Card, EmptyState, StatusBarScrim } from '@/src/ui';
 import { CountUp, groupDigits, Press, Reveal, Skeleton } from '@/src/motion';
 import { useTabBarSpace } from './_layout';
 import { fitText } from '@/src/fit-text';
-import { convertToPrimary, symbolFor, useExchangeRate } from '@/src/currency';
+import { fmtMoney, convertToPrimary, symbolFor, useExchangeRate } from '@/src/currency';
 import { runAudit, type Saving, type SavingConfidence } from '@/src/savings';
 import { LOCKED_LABEL, lockedCount, lockedValue, revealAudit } from '@/src/entitlements';
 import { usePurchases } from '@/src/purchases';
@@ -333,7 +333,7 @@ export default function SavingsScreen() {
                         </View>
 
                         <View style={{ alignItems: 'flex-end' }}>
-                          <Text style={s.cardAmount}>{formatMoney(f.annualSaving, f.currency)}</Text>
+                          <Text style={s.cardAmount}>{fmtMoney(f.annualSaving, f.currency)}</Text>
                           <Text style={s.cardPer}>a year</Text>
                         </View>
                       </View>
@@ -388,7 +388,7 @@ export default function SavingsScreen() {
                 style={[s.unlock, theme.shadow.md]}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={s.unlockTitle}>Unlock {formatMoney(behindWall, primary)} a year</Text>
+                  <Text style={s.unlockTitle}>Unlock {fmtMoney(behindWall, primary)} a year</Text>
                   <Text style={s.unlockSub}>
                     {stillLocked} more {stillLocked === 1 ? 'finding' : 'findings'}, each with what to do
                   </Text>

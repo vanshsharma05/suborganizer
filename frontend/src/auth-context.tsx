@@ -9,7 +9,6 @@ import { purgeSessionData } from './session-data';
 import { describeError, supabase } from './supabase';
 import { disconnectGmail } from './gmail/auth';
 import { invalidateReminderCache } from './notifications';
-import { monthlyEquivalent as monthlyForCycle } from './cycles';
 import {
   deriveReminders,
   fetchProfile,
@@ -482,10 +481,3 @@ export function useAuth() {
   return v;
 }
 
-/**
- * What one subscription costs per month. A thin wrapper over the cycle maths in
- * cycles.ts so the screens can pass a whole Subscription.
- */
-export function monthlyEquivalent(sub: Subscription): number {
-  return monthlyForCycle(sub.amount, sub.billing_cycle);
-}

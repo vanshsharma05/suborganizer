@@ -28,6 +28,22 @@ export function monthlyEquivalent(amount: number, cycle: string): number {
   return amount;
 }
 
+/**
+ * The same thing for a whole subscription, which is how every caller has it.
+ *
+ * This lived in auth-context.tsx, exported under the name `monthlyEquivalent` —
+ * the same name as the function above, with a different signature. A screen had
+ * to know which module it had imported from to know whether the argument was an
+ * amount or a subscription, and both were in scope across the app.
+ *
+ * Typed structurally rather than as `Subscription`, so this file keeps its one
+ * useful property: it imports nothing, so it can be unit-tested directly. That
+ * is also why currentRenewal lives here and why scan.ts now delegates to it.
+ */
+export function monthlyCostOf(sub: { amount: number; billing_cycle: string }): number {
+  return monthlyEquivalent(sub.amount, sub.billing_cycle);
+}
+
 /** Nominal length of a cycle in days, for renewal maths. */
 export const CYCLE_DAYS: Record<BillingCycle, number> = {
   weekly: 7,

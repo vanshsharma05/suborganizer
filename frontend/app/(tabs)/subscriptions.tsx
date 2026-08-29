@@ -28,12 +28,12 @@ import Animated, { SlideInDown } from 'react-native-reanimated';
 import { parseISO, differenceInCalendarDays, format } from 'date-fns';
 
 import { theme, CATEGORY_COLORS } from '@/src/theme';
-import { useAuth, monthlyEquivalent } from '@/src/auth-context';
-import { currentRenewal } from '@/src/cycles';
+import { useAuth } from '@/src/auth-context';
+import { monthlyCostOf, currentRenewal } from '@/src/cycles';
 import { splitByTrial } from '@/src/trials';
 import { toISODate } from '@/src/dates';
 import {
-  Badge, BrandAvatar, Button, EmptyState, IconButton, SearchField, Segmented, formatMoney,
+  Badge, BrandAvatar, Button, EmptyState, IconButton, SearchField, Segmented,
 } from '@/src/ui';
 import { Press, Skeleton } from '@/src/motion';
 import { useTabBarSpace } from './_layout';
@@ -113,8 +113,8 @@ export default function SubscriptionsScreen() {
     if (sort === 'cost') {
       sorted.sort(
         (a, b) =>
-          convertToPrimary(monthlyEquivalent(b), b.currency, primary, rate) -
-          convertToPrimary(monthlyEquivalent(a), a.currency, primary, rate),
+          convertToPrimary(monthlyCostOf(b), b.currency, primary, rate) -
+          convertToPrimary(monthlyCostOf(a), a.currency, primary, rate),
       );
     } else if (sort === 'soon') {
       // Sorted on the same rolled-forward date the rows display, or a stale
@@ -150,7 +150,7 @@ export default function SubscriptionsScreen() {
     const { charging, trialing } = splitByTrial(filtered.filter((x) => x.status === 'active'));
     return {
       shownMonthly: charging.reduce(
-        (sum, x) => sum + convertToPrimary(monthlyEquivalent(x), x.currency, primary, rate),
+        (sum, x) => sum + convertToPrimary(monthlyCostOf(x), x.currency, primary, rate),
         0,
       ),
       shownTrials: trialing.length,
@@ -185,7 +185,7 @@ export default function SubscriptionsScreen() {
             <Text style={s.subtitle}>
               {subsLoading
                 ? 'Loading…'
-                : `${filtered.length} ${filtered.length === 1 ? 'item' : 'items'} · ${formatMoney(shownMonthly, primary)}/mo` +
+                : `${filtered.length} ${filtered.length === 1 ? 'item' : 'items'} · ${fmtMoney(shownMonthly, primary)}/mo` +
                   (shownTrials > 0 ? ` · ${shownTrials} on trial` : '')}
             </Text>
           </View>
@@ -443,7 +443,7 @@ const Row = React.memo(function Row({
   );
   const days = differenceInCalendarDays(parseISO(renewal), new Date());
   const paused = sub.status !== 'active';
-  const monthly = monthlyEquivalent(sub);
+  const monthly = monthlyCostOf(sub);
   const soon = !paused && days >= 0 && days <= 7;
   const colour = CATEGORY_COLORS[sub.category] ?? theme.color.brand;
 
@@ -474,7 +474,7 @@ const Row = React.memo(function Row({
         </View>
 
         <View style={{ alignItems: 'flex-end' }}>
-          <Text style={s.amount}>{formatMoney(sub.amount, sub.currency)}</Text>
+          <Text style={s.amount}>{fmtMoney(sub.amount, sub.currency)}</Text>
           <Text style={s.cycle}>per {CYCLE_SHORT[sub.billing_cycle] ?? sub.billing_cycle}</Text>
           {/* The comparable number. Without it a yearly plan looks cheap next to
               a monthly one purely because it is charged less often. */}

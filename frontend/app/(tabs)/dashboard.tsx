@@ -27,13 +27,13 @@ import Animated, {
 import { differenceInCalendarDays, parseISO } from 'date-fns';
 
 import { theme, CATEGORY_COLORS } from '@/src/theme';
-import { useAuth, monthlyEquivalent } from '@/src/auth-context';
+import { useAuth } from '@/src/auth-context';
 import {
-  Badge, BrandAvatar, Card, EmptyState, SectionHeader, formatMoney, formatMoneyRounded,
+  Badge, BrandAvatar, Card, EmptyState, SectionHeader,
 } from '@/src/ui';
 import { CountUp, Meter, Press, Reveal, Skeleton, useCollapsingHeader } from '@/src/motion';
-import { convertToPrimary, symbolFor, useExchangeRate } from '@/src/currency';
-import { currentRenewal } from '@/src/cycles';
+import { fmtMoney, convertToPrimary, symbolFor, useExchangeRate } from '@/src/currency';
+import { monthlyCostOf, currentRenewal } from '@/src/cycles';
 import { toISODate } from '@/src/dates';
 import { dismissPriceChange } from '@/src/api';
 import { activeTrials, splitByTrial, trialDaysLeft, trialLabel } from '@/src/trials';
@@ -215,7 +215,7 @@ export default function Dashboard() {
   const monthly = useMemo(
     () =>
       charging.reduce(
-        (sum, s) => sum + convertToPrimary(monthlyEquivalent(s), s.currency, primary, rate),
+        (sum, s) => sum + convertToPrimary(monthlyCostOf(s), s.currency, primary, rate),
         0,
       ),
     [charging, primary, rate],
@@ -224,7 +224,7 @@ export default function Dashboard() {
   const trialMonthly = useMemo(
     () =>
       trialing.reduce(
-        (sum, s) => sum + convertToPrimary(monthlyEquivalent(s), s.currency, primary, rate),
+        (sum, s) => sum + convertToPrimary(monthlyCostOf(s), s.currency, primary, rate),
         0,
       ),
     [trialing, primary, rate],
@@ -233,7 +233,7 @@ export default function Dashboard() {
   const byCat = useMemo(() => {
     const m: Record<string, number> = {};
     for (const s of charging) {
-      m[s.category] = (m[s.category] ?? 0) + convertToPrimary(monthlyEquivalent(s), s.currency, primary, rate);
+      m[s.category] = (m[s.category] ?? 0) + convertToPrimary(monthlyCostOf(s), s.currency, primary, rate);
     }
     return Object.entries(m)
       .map(([key, amount]) => ({ key, amount }))
@@ -334,7 +334,7 @@ export default function Dashboard() {
         {/* Held back while loading for the same reason as the hero: this bar was
             confidently showing ₹0 to someone whose list had not arrived. */}
         <Text style={s.compactAmount}>
-          {subsLoading ? '—' : formatMoney(monthly, primary)}
+          {subsLoading ? '—' : fmtMoney(monthly, primary)}
         </Text>
         <Text style={s.compactLabel}>per month</Text>
       </Animated.View>
@@ -407,7 +407,7 @@ export default function Dashboard() {
             <View style={s.heroStats}>
               <View style={s.heroStat}>
                 <Text style={s.heroStatValue}>
-                  {subsLoading ? '—' : formatMoneyRounded(monthly * 12, primary)}
+                  {subsLoading ? '—' : fmtMoney(monthly * 12, primary, { compact: true })}
                 </Text>
                 <Text style={s.heroStatLabel}>a year</Text>
               </View>
@@ -421,7 +421,7 @@ export default function Dashboard() {
                   <View style={s.heroDivider} />
                   <View style={s.heroStat}>
                     <Text style={s.heroStatValue}>
-                      +{formatMoneyRounded(trialMonthly, primary)}
+                      +{fmtMoney(trialMonthly, primary, { compact: true })}
                     </Text>
                     <Text style={s.heroStatLabel}>
                       if {trialing.length === 1 ? 'trial converts' : 'trials convert'}
@@ -441,7 +441,7 @@ export default function Dashboard() {
                         style={[s.legendDot, { backgroundColor: CATEGORY_COLORS[c.key] ?? '#FFFFFF' }]}
                       />
                       <Text style={s.legendText} numberOfLines={1}>
-                        {c.key} {formatMoneyRounded(c.amount, primary)}
+                        {c.key} {fmtMoney(c.amount, primary, { compact: true })}
                       </Text>
                     </View>
                   ))}
@@ -505,7 +505,7 @@ export default function Dashboard() {
                       <BrandAvatar sub={sub} size={38} />
                       <View style={{ flex: 1 }}>
                         <Text style={s.itemName} numberOfLines={1}>{sub.name}</Text>
-                        <Text style={s.itemMeta}>then {formatMoney(sub.amount, sub.currency)}</Text>
+                        <Text style={s.itemMeta}>then {fmtMoney(sub.amount, sub.currency)}</Text>
                       </View>
                       <Badge
                         label={trialLabel(left)}
@@ -531,7 +531,7 @@ export default function Dashboard() {
                     {rises.length === 1 ? 'A price went up' : `${rises.length} prices went up`}
                   </Text>
                   <Text style={s.alertBody}>
-                    {formatMoneyRounded(risesAnnual, primary)} more per year than before.
+                    {fmtMoney(risesAnnual, primary, { compact: true })} more per year than before.
                   </Text>
                 </View>
               </View>
@@ -542,8 +542,8 @@ export default function Dashboard() {
                   <View style={{ flex: 1 }}>
                     <Text style={s.itemName} numberOfLines={1}>{r.sub.name}</Text>
                     <Text style={s.itemMeta}>
-                      {formatMoney(r.change.old_amount, r.change.currency)} →{' '}
-                      {formatMoney(r.change.new_amount, r.change.currency)} · +{r.percent}%
+                      {fmtMoney(r.change.old_amount, r.change.currency)} →{' '}
+                      {fmtMoney(r.change.new_amount, r.change.currency)} · +{r.percent}%
                     </Text>
                   </View>
                   <Press
@@ -678,7 +678,7 @@ export default function Dashboard() {
                     <View style={s.upcoming}>
                       <BrandAvatar sub={sub} size={40} />
                       <Text style={s.upcomingName} numberOfLines={1}>{sub.name}</Text>
-                      <Text style={s.upcomingAmount}>{formatMoney(sub.amount, sub.currency)}</Text>
+                      <Text style={s.upcomingAmount}>{fmtMoney(sub.amount, sub.currency)}</Text>
                       <DayRing days={days} />
                     </View>
                   </Press>

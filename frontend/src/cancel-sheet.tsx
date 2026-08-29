@@ -26,9 +26,10 @@ import {
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { theme } from './theme';
-import { BrandAvatar, formatMoney } from './ui';
+import { BrandAvatar } from './ui';
 import { cancelGuideFor } from './cancel-guide';
 import type { Subscription } from './api';
+import { fmtMoney } from './currency';
 
 export function CancelSheet({
   sub,
@@ -100,7 +101,7 @@ export function CancelSheet({
           <View style={{ flex: 1 }}>
             <Text style={s.title}>Cancel {sub.name}</Text>
             <Text style={s.sub}>
-              {formatMoney(sub.amount, sub.currency)} · {sub.billing_cycle}
+              {fmtMoney(sub.amount, sub.currency)} · {sub.billing_cycle}
             </Text>
           </View>
           <Pressable onPress={onClose} hitSlop={10} style={s.closeBtn} testID="cancel-sheet-close">

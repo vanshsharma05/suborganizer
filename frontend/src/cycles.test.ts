@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  advanceRenewal, anchorDayOf, currentRenewal, CYCLE_DAYS, monthlyEquivalent, retreatRenewal,
+  advanceRenewal, anchorDayOf, currentRenewal, CYCLE_DAYS, monthlyCostOf,
+  monthlyEquivalent, retreatRenewal,
 } from './cycles';
 
 describe('monthlyEquivalent', () => {
@@ -312,5 +313,22 @@ describe('retreatRenewal', () => {
       expect(back < iso).toBe(true);
       iso = back;
     }
+  });
+});
+
+describe('monthlyCostOf', () => {
+  /**
+   * The convenience form. It used to live in auth-context.tsx under the name
+   * `monthlyEquivalent` -- identical to the function above but taking a whole
+   * subscription -- so which one you got depended on which module you had
+   * imported from, and both were in scope across the app.
+   */
+  it('matches monthlyEquivalent for every cycle', () => {
+    expect(monthlyCostOf({ amount: 649, billing_cycle: 'monthly' })).toBe(649);
+    expect(monthlyCostOf({ amount: 1200, billing_cycle: 'yearly' })).toBe(100);
+    expect(monthlyCostOf({ amount: 100, billing_cycle: 'weekly' })).toBeCloseTo(
+      monthlyEquivalent(100, 'weekly'),
+      10,
+    );
   });
 });

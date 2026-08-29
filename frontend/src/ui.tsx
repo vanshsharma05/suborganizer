@@ -25,7 +25,6 @@ import Animated, {
 import { theme } from './theme';
 import { Press } from './motion';
 import type { Subscription } from './api';
-import { fmtMoney } from './currency';
 
 type Icon = keyof typeof Ionicons.glyphMap;
 
@@ -838,13 +837,5 @@ const stat = StyleSheet.create({
   value: { fontSize: 21, fontWeight: '800', letterSpacing: -0.7 },
   label: { ...theme.type.caption, color: theme.color.inkMuted, marginTop: 2 },
 });
-
-export function formatMoney(n: number, currency?: string): string {
-  return fmtMoney(n, currency);
-}
-
-export function formatMoneyRounded(n: number, currency?: string): string {
-  return fmtMoney(n, currency, { compact: true });
-}
 
 export type { Icon };

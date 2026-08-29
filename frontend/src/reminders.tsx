@@ -5,12 +5,13 @@ import { useRouter } from 'expo-router';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import Animated, { FadeInDown, FadeOut, LinearTransition } from 'react-native-reanimated';
 import { theme } from './theme';
-import { BrandAvatar, formatMoney } from './ui';
+import { BrandAvatar } from './ui';
 import { cancelSubscription, keepSubscription, ReminderItem, snoozeSubscription } from './api';
 import { describeError } from './supabase';
 import { useAuth } from './auth-context';
 import { CancelSheet } from './cancel-sheet';
 import { Press } from './motion';
+import { fmtMoney } from './currency';
 
 function RemindersSectionInner() {
   const { reminders, refreshSubs } = useAuth();
@@ -150,7 +151,7 @@ function ReminderRow({
               <View style={[styles.chipDot, { backgroundColor: urgencyColor }]} />
               <Text style={[styles.chipText, { color: urgencyColor }]}>{urgencyLabel}</Text>
             </View>
-            <Text style={styles.rowSub} numberOfLines={1}>{formatMoney(item.amount, item.currency)} · {item.billing_cycle}</Text>
+            <Text style={styles.rowSub} numberOfLines={1}>{fmtMoney(item.amount, item.currency)} · {item.billing_cycle}</Text>
           </View>
         </View>
       </View>
