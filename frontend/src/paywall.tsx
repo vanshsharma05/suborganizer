@@ -37,7 +37,7 @@
  * subscriptions get rejected for missing it.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Text, View,
 } from 'react-native';
@@ -86,7 +86,16 @@ export function UpgradeSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const available = ORDER.filter((id) => plans[id]);
+  /*
+   * Memoised because it is a useEffect dependency below.
+   *
+   * As a bare `.filter` it was a new array on every render, so the effect that
+   * corrects the selected plan ran on every render too. Harmless — the guard
+   * inside stops it looping — but it is dead work on the one screen that has to
+   * feel immediate, and a dependency that always changes is a dependency array
+   * that has stopped meaning anything.
+   */
+  const available = useMemo(() => ORDER.filter((id) => plans[id]), [plans]);
 
   // If the default is the one plan Play did not return — a base plan left
   // inactive in the console, most likely — move to whatever did arrive rather

@@ -191,7 +191,7 @@ async function googleAccessToken(): Promise<string> {
  * be redeemed onto a second account next month; the purchase token is stable for
  * the life of the subscription and is what makes sharing one conflict.
  */
-async function verifyPlay(token: string): Promise<Verified> {
+async function verifyPlay(token: string, hintedPlan: PlanId | null): Promise<Verified> {
   const access = await googleAccessToken();
 
   const url =
@@ -227,8 +227,20 @@ async function verifyPlay(token: string): Promise<Verified> {
   // expiry in the past is not an entitlement.
   if (expiresAt <= Date.now()) throw new Error(`already expired at ${line.expiryTime}`);
 
+  /*
+   * Which base plan, for support's sake only.
+   *
+   * Play's answer wins. `hintedPlan` is what the client said, and it is used
+   * solely when Play omits offerDetails — which it does often enough that
+   * throwing the hint away leaves a column that is mostly null.
+   *
+   * Safe to fall back to because plan_id grants nothing. Monthly and yearly
+   * unlock identical access; the entitlement is `expires_at`, which comes only
+   * from Play. A client that lied here would change a label in a support query
+   * and nothing else. If that ever stops being true, this fallback has to go.
+   */
   const basePlanId = line.offerDetails?.basePlanId;
-  const planId = PLANS.includes(basePlanId as PlanId) ? (basePlanId as PlanId) : null;
+  const planId = PLANS.includes(basePlanId as PlanId) ? (basePlanId as PlanId) : hintedPlan;
 
   return { transactionId: token, expiresAt, planId };
 }
@@ -379,14 +391,15 @@ Deno.serve(async (req) => {
     return json(400, { ok: false, error: 'Expected a JSON body.' });
   }
 
-  const { platform, productId, token } = body;
+  const { platform, productId, token, planId: hinted } = body;
+  const hintedPlan = PLANS.includes(hinted as PlanId) ? (hinted as PlanId) : null;
   if (platform !== 'play' && platform !== 'apple') return refuse('bad platform');
   if (productId !== SUBSCRIPTION_ID) return refuse(`unknown product ${String(productId)}`);
   if (typeof token !== 'string' || token.length === 0) return refuse('missing token');
 
   let verified: Verified;
   try {
-    verified = platform === 'play' ? await verifyPlay(token) : await verifyApple(token);
+    verified = platform === 'play' ? await verifyPlay(token, hintedPlan) : await verifyApple(token);
   } catch (e) {
     return refuse(`${platform} verification failed: ${e instanceof Error ? e.message : e}`);
   }

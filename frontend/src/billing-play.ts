@@ -112,7 +112,11 @@ function connect(): Promise<boolean> {
               // where the acknowledgement never landed. Treating it as success
               // is correct: they are paying, and the next `active()` read
               // confirms it and hands back the real token.
-              ? { status: 'failed', reason: 'You are already subscribed. Pull to refresh to restore it.' }
+              ? {
+                  status: 'failed',
+                  reason:
+                    'You are already subscribed. Open Account and tap Restore purchases.',
+                }
               : { status: 'failed', reason: friendly(error) },
         );
       }),
@@ -154,7 +158,11 @@ async function handlePurchase(purchase: IapPurchase): Promise<void> {
   settle(
     token
       ? { status: 'purchased', purchase: { planId: planOf(purchase), token } }
-      : { status: 'failed', reason: 'Google Play did not return a receipt. If you were charged, pull to refresh.' },
+      : {
+          status: 'failed',
+          reason:
+            'Google Play did not return a receipt. If you were charged, open Account and tap Restore purchases.',
+        },
   );
 }
 
@@ -295,7 +303,11 @@ export const playStore: Store = {
       // good. Generous, because a slow bank confirmation is not a failure.
       const timer = setTimeout(() => {
         pending = null;
-        once({ status: 'failed', reason: 'Google Play did not respond. If you were charged, pull to refresh.' });
+        once({
+          status: 'failed',
+          reason:
+            'Google Play did not respond. If you were charged, open Account and tap Restore purchases.',
+        });
       }, 180_000);
 
       pending = { settle: once };
