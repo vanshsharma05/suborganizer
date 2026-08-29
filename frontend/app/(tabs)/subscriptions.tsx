@@ -190,6 +190,7 @@ export default function SubscriptionsScreen() {
             </Text>
           </View>
           <IconButton
+            accessibilityLabel="Add a subscription"
             icon="add"
             onPress={() => router.push('/subscription/new')}
             size={46}

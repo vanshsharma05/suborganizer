@@ -415,6 +415,7 @@ export default function ProfileScreen() {
         showsVerticalScrollIndicator={false}
       >
         <IconButton
+          accessibilityLabel="Back"
           icon="chevron-back"
           onPress={() => router.back()}
           size={40}

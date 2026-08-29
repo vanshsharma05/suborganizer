@@ -133,7 +133,13 @@ function Resolving({ loading }: { loading: boolean }) {
   return (
     <View style={[s.resolving, { paddingTop: insets.top + 8 }]}>
       <View style={s.resolvingHead}>
-        <IconButton icon="close" onPress={() => router.back()} size={40} testID="form-close" />
+        <IconButton
+          icon="close"
+          onPress={() => router.back()}
+          size={40}
+          accessibilityLabel="Close"
+          testID="form-close"
+        />
       </View>
       <View style={s.resolvingBody}>
         {loading ? (
@@ -389,7 +395,13 @@ function Form({
   return (
     <View style={{ flex: 1, backgroundColor: theme.color.surface }}>
       <View style={[s.header, { paddingTop: insets.top + 8 }]}>
-        <IconButton icon="close" onPress={close} size={40} testID="form-close" />
+        <IconButton
+          icon="close"
+          onPress={close}
+          size={40}
+          accessibilityLabel="Close"
+          testID="form-close"
+        />
         <Text style={s.headerTitle}>{isNew ? 'New subscription' : 'Edit'}</Text>
         {existing ? (
           <View style={{ flexDirection: 'row', gap: 6 }}>

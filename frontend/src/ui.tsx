@@ -456,6 +456,15 @@ export function SearchField({
         onChangeText={onChange}
         placeholder={placeholder}
         placeholderTextColor={theme.color.inkMuted}
+        /*
+         * The caret and the selection highlight.
+         *
+         * Unset, Android draws both in its own accent — a stock blue that
+         * belongs to no part of this app and sits badly against coral. iOS uses
+         * the system tint for the same reason. One prop settles both platforms
+         * on the brand.
+         */
+        selectionColor={theme.color.brandPrimary}
         style={field.searchInput}
         autoCapitalize="none"
         autoCorrect={false}
@@ -512,6 +521,7 @@ export function Field({
           onChangeText={onChangeText}
           placeholder={placeholder}
           placeholderTextColor={theme.color.inkMuted}
+          selectionColor={theme.color.brandPrimary}
           keyboardType={keyboardType}
           secureTextEntry={secureTextEntry}
           autoCapitalize={autoCapitalize}
