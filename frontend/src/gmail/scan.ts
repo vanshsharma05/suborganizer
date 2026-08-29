@@ -14,7 +14,7 @@
  */
 
 import { Subscription } from '../api';
-import { advanceRenewal } from '../cycles';
+import { anchorDayOf, currentRenewal } from '../cycles';
 import { toISODate, todayISO } from '../dates';
 import { accessTokenFor, listMailboxes } from './auth';
 import { fetchBodies, fetchHeaders, GmailHeaders, searchMessageIds } from './client';
@@ -88,6 +88,16 @@ export type Candidate = {
   currency: string;
   billing_cycle: Cycle;
   next_renewal: string;
+  /**
+   * The day of the month the merchant bills on, from the charge this was
+   * projected from.
+   *
+   * Carried separately because `next_renewal` cannot be trusted to still hold
+   * it: if the projection stops on a clamped month — last charge 31 January,
+   * scan run in mid-February — the date reads 28, and deriving the anchor from
+   * it at save time reintroduces exactly the drift the projection just avoided.
+   */
+  anchor_day?: number | null;
 
   /** Where the timeline replay landed. */
   status: 'active' | 'cancelled';
@@ -600,7 +610,22 @@ export function resolveGroup(group: GroupDraft): Candidate | null {
     .sort((a, b) => b.date - a.date);
   const latestMoney = priced[0]?.money ?? [...events].reverse().find((e) => e.money)?.money;
 
-  const priceChanged = priced.length > 1 && priced.some((e) => e.money!.amount !== latestMoney?.amount);
+  /*
+   * Same amount in a different currency is not a price change.
+   *
+   * Merchants do send receipts in more than one currency — a trip abroad, a
+   * regional price switch, or simply the extractor reading a "$" it should not
+   * have. Comparing the numbers alone reports "Amount changed between charges"
+   * on a subscription whose price never moved, and that sentence is shown to
+   * the user as a reason to look.
+   */
+  const priceChanged =
+    priced.length > 1 &&
+    priced.some(
+      (e) =>
+        e.money!.currency === latestMoney?.currency &&
+        e.money!.amount !== latestMoney?.amount,
+    );
   if (priceChanged) reasons.push('Amount changed between charges');
   if (!latestMoney) reasons.push('No amount found in these emails');
 
@@ -634,6 +659,7 @@ export function resolveGroup(group: GroupDraft): Candidate | null {
     currency: latestMoney?.currency ?? 'INR',
     billing_cycle,
     next_renewal: projectNextRenewal(referenceDate, billing_cycle),
+    anchor_day: anchorDayOf(toISODate(new Date(referenceDate))),
     status,
     resubscribed: restartedAt !== undefined,
     dormant,
@@ -662,15 +688,28 @@ const CYCLE_ADVERB: Record<Cycle, string> = {
   yearly: 'a year',
 };
 
-/** Step the last known payment forward by whole cycles until it is in the future. */
+/**
+ * Where the renewal has got to, given the last charge we saw.
+ *
+ * Delegates to `currentRenewal` rather than stepping. This used to be a local
+ * loop calling `advanceRenewal` with no anchor, which re-derived the day of the
+ * month from each previous result — so the first February ate the billing day
+ * permanently: 31 Jan -> 28 Feb -> 28 Mar -> 28 Apr, three days early forever.
+ * That is precisely the failure `anchor_day` exists to prevent, and the scan,
+ * which is where most subscriptions enter the app, was walking past it and
+ * poisoning them at the point of creation.
+ *
+ * `currentRenewal` counts from the origin instead of stepping, so the drift is
+ * impossible by construction rather than merely corrected for. It handles the
+ * weekly case properly too — weekly has no day of the month to anchor to, and
+ * substituting one moves the subscription to a different weekday.
+ *
+ * It lives in cycles.ts, which imports nothing, so unlike this file it can be
+ * unit-tested — and it already is, including the 31 January case.
+ */
 function projectNextRenewal(fromMs: number, cycle: Cycle): string {
-  let iso = toISODate(new Date(fromMs));
-  const today = todayISO();
-
-  // ISO dates compare correctly as strings; the guard stops a runaway loop on a
-  // nonsense timestamp.
-  for (let i = 0; iso < today && i < 500; i++) iso = advanceRenewal(iso, cycle);
-  return iso;
+  const from = toISODate(new Date(fromMs));
+  return currentRenewal(from, cycle, todayISO(), anchorDayOf(from));
 }
 
 // --------------------------------------------------------------- matching --

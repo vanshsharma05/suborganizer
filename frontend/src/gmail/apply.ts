@@ -45,6 +45,10 @@ function toSubscriptionInput(candidate: Candidate): SubscriptionInput {
     billing_cycle: candidate.billing_cycle,
     category: candidate.category,
     next_renewal: candidate.next_renewal,
+    // Explicit, not derived from next_renewal by createSubscription. A
+    // projection that stopped on a clamped month would otherwise be read back
+    // as the billing day and lock in the drift. See projectNextRenewal.
+    anchor_day: candidate.anchor_day ?? null,
     domain: candidate.domain ?? null,
     brand_color: null,
     notes: noteFor(candidate),
