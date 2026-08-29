@@ -52,8 +52,21 @@ export function CancelSheet({
     }
   };
 
+  /*
+   * `statusBarTranslucent` is Android-only and is set on every other sheet in
+   * the app — the paywall, the date picker, the usage review, the subscription
+   * filter. This one did not have it, so on Android its backdrop stopped at the
+   * status bar and left a pale band across the top while every other sheet
+   * dimmed the whole screen. Invisible on iOS, which is how it survived.
+   */
   return (
-    <Modal visible transparent animationType="slide" onRequestClose={onClose}>
+    <Modal
+      visible
+      transparent
+      animationType="slide"
+      onRequestClose={onClose}
+      statusBarTranslucent
+    >
       <Pressable style={s.backdrop} onPress={onClose} />
 
       <View style={s.sheet} testID="cancel-sheet">
