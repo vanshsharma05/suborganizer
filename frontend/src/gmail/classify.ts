@@ -200,6 +200,17 @@ export const MERCHANTS: Merchant[] = [
   M('jiocinema.com', 'JioCinema', 'Entertainment'),
   M('sonyliv.com', 'SonyLIV', 'Entertainment'),
   M('zee5.com', 'ZEE5', 'Entertainment'),
+  M('altbalaji.com', 'ALTBalaji', 'Entertainment'),
+  M('hoichoi.tv', 'hoichoi', 'Entertainment'),
+  M('sunnxt.com', 'Sun NXT', 'Entertainment'),
+  M('aha.video', 'aha', 'Entertainment'),
+  M('mxplayer.in', 'MX Player', 'Entertainment'),
+  M('erosnow.com', 'Eros Now', 'Entertainment'),
+  // DTH, broadband and postpaid bill monthly on a mandate and are, in every
+  // way that matters here, subscriptions people forget they are paying for.
+  M('tataplay.com', 'Tata Play', 'Entertainment'),
+  M('airtel.in', 'Airtel', 'Utilities', /\b(?:xstream|postpaid|broadband|dth|plan)\b/i),
+  M('jio.com', 'Jio', 'Utilities', /\b(?:postpaid|fiber|broadband|plan)\b/i),
   M('disneyplus.com', 'Disney+', 'Entertainment'),
   M('hbomax.com', 'HBO Max', 'Entertainment'),
   M('crunchyroll.com', 'Crunchyroll', 'Entertainment'),
@@ -211,6 +222,7 @@ export const MERCHANTS: Merchant[] = [
   M('apple.com', 'Apple', 'Entertainment', /\b(?:icloud|apple\s+(?:music|tv|one|arcade|fitness)|subscription|receipt|membership)\b/i),
   M('gaana.com', 'Gaana', 'Music'),
   M('wynk.in', 'Wynk Music', 'Music'),
+  M('jiosaavn.com', 'JioSaavn', 'Music'),
   M('audible.com', 'Audible', 'Music'),
   M('audible.in', 'Audible', 'Music'),
 
@@ -266,6 +278,7 @@ export const MERCHANTS: Merchant[] = [
 
   // Fitness / health
   M('cult.fit', 'cult.fit', 'Fitness'),
+  M('healthifyme.com', 'HealthifyMe', 'Fitness'),
   M('strava.com', 'Strava', 'Fitness'),
   M('headspace.com', 'Headspace', 'Fitness'),
   M('calm.com', 'Calm', 'Fitness'),
@@ -277,6 +290,15 @@ export const MERCHANTS: Merchant[] = [
   M('swiggy.in', 'Swiggy One', 'Shopping', /\b(?:one|membership|subscription)\b/i),
   M('zomato.com', 'Zomato', 'Shopping', /\b(?:gold|district|membership|subscription)\b/i),
   M('blinkit.com', 'Blinkit', 'Shopping', /\b(?:membership|subscription)\b/i),
+  M('zeptonow.com', 'Zepto Pass', 'Shopping', /\b(?:pass|membership|subscription)\b/i),
+  M('flipkart.com', 'Flipkart', 'Shopping', /\b(?:plus|membership|subscription)\b/i),
+  M('tataneu.com', 'Tata Neu', 'Shopping', /\b(?:membership|subscription|neupass)\b/i),
+  M('timesprime.com', 'Times Prime', 'Other'),
+  M('pharmeasy.in', 'PharmEasy Plus', 'Other', /\b(?:plus|membership|subscription)\b/i),
+  M('practo.com', 'Practo Plus', 'Other', /\b(?:plus|membership|subscription)\b/i),
+  M('unacademy.com', 'Unacademy', 'Education'),
+  M('byjus.com', "BYJU'S", 'Education'),
+  M('vedantu.com', 'Vedantu', 'Education'),
   M('uber.com', 'Uber One', 'Shopping', /\b(?:uber\s+one|membership|subscription)\b/i),
 
   // Gaming
@@ -307,6 +329,21 @@ const PROCESSOR_DOMAINS = new Set([
   'stripe.com', 'paypal.com', 'razorpay.com', 'paddle.com', 'paddle.net',
   'chargebee.com', 'recurly.com', 'fastspring.com', 'lemonsqueezy.com',
   'billing.stripe.com', 'squareup.com', 'instamojo.com', 'cashfree.com',
+  /*
+   * The Indian rails.
+   *
+   * A subscription bought in India is far more likely to be charged through one
+   * of these than through Stripe, and the receipt then arrives from the gateway
+   * rather than the merchant — "BillDesk" or "PayU" in the From line, with the
+   * service actually being paid for named only in the subject. Without these
+   * the mail reads as a subscription to BillDesk, which is not something anyone
+   * subscribes to, and the real merchant is never grouped at all.
+   *
+   * BillDesk carries a large share of Indian recurring mandates, DTH and
+   * utility autopay.
+   */
+  'billdesk.com', 'payu.in', 'payubiz.in', 'ccavenue.com', 'juspay.in',
+  'easebuzz.in', 'paytm.com', 'phonepe.com', 'pinelabs.com', 'atomtech.in',
 ]);
 
 export function isPaymentProcessor(sender: Sender): boolean {
@@ -404,11 +441,28 @@ const IGNORED_DOMAINS = [
  * exactly the kind of "optimisation" that quietly makes the product worse.
  */
 export function queryExcludableDomains(): string[] {
-  return IGNORED_DOMAINS.filter((d) => !BY_DOMAIN.has(d));
+  return IGNORED_DOMAINS.filter((d) => !BY_DOMAIN.has(d) && !PROCESSOR_DOMAINS.has(d));
 }
 
 export function isIgnoredSender(sender: Sender, hasCatalogEntry: boolean): boolean {
   if (hasCatalogEntry) return false;
+
+  /*
+   * A gateway is never noise, even when its domain is also a consumer brand.
+   *
+   * Paytm, PhonePe, BillDesk and PayU are all three things at once: a wallet
+   * that sends offers, a bank-adjacent app that sends statements, and the
+   * processor that charges a real subscription on a merchant's behalf. They sit
+   * in IGNORED_DOMAINS for the first two, which meant scan.ts dropped them at
+   * the sender check — before isPaymentProcessor was ever consulted, so the
+   * subject line naming the actual merchant was never read.
+   *
+   * The processor path digs the real merchant out of the subject, so these have
+   * to survive this filter to reach it. Adding them to PROCESSOR_DOMAINS
+   * without this would have changed nothing at all.
+   */
+  if (PROCESSOR_DOMAINS.has(sender.domain)) return false;
+
   return IGNORED_DOMAINS.includes(sender.domain);
 }
 

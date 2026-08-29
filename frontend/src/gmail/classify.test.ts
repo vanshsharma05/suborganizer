@@ -222,3 +222,27 @@ describe('queryExcludableDomains', () => {
     expect(excludable).toContain('cred.club');
   });
 });
+
+describe('Indian payment rails', () => {
+  /**
+   * Paytm, PhonePe, BillDesk and PayU are a wallet, a statement sender and a
+   * subscription processor all at once. They sit in IGNORED_DOMAINS for the
+   * first two roles, and scan.ts checks isIgnoredSender before it checks
+   * isPaymentProcessor — so without an exemption the gateway receipt is dropped
+   * and the subject line naming the real merchant is never read.
+   */
+  it('does not treat a payment gateway as an ignored sender', () => {
+    for (const domain of ['paytm.com', 'phonepe.com', 'billdesk.com', 'payu.in']) {
+      const sender = { domain, host: domain, name: domain, address: `no-reply@${domain}` };
+      expect(isIgnoredSender(sender as never, false)).toBe(false);
+    }
+  });
+
+  /** And they must not be cut out of the Gmail query either. */
+  it('never excludes a payment gateway from the search query', () => {
+    const excludable = queryExcludableDomains();
+    for (const domain of ['paytm.com', 'phonepe.com', 'billdesk.com', 'payu.in', 'razorpay.com']) {
+      expect(excludable).not.toContain(domain);
+    }
+  });
+});
