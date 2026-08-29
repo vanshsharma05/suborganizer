@@ -122,7 +122,41 @@ export function invalidateReminderCache(): void {
   lastSignature = null;
 }
 
+/**
+ * Serialises reschedules, because this function is destructive before it is
+ * constructive.
+ *
+ * It cancels every reminder it owns and then rebuilds them, so two runs
+ * overlapping is not two harmless duplicates — the second cancels what the
+ * first has just scheduled, and whichever finishes last wins. If that is the
+ * older one, the user's reminders are built from a subscription list that has
+ * already been replaced.
+ *
+ * `lastSignature` does not prevent it: it is deliberately set only after a
+ * clean pass, so a run that is still in flight has not recorded anything for
+ * the next one to match against.
+ *
+ * The dashboard makes this reachable. Its effect defers the work through
+ * InteractionManager and re-runs whenever `subs` changes, so a pull-to-refresh
+ * landing during that window starts a second run over the first.
+ *
+ * Chained rather than dropped, so the newest list is always the one that ends
+ * up scheduled.
+ */
+let inFlight: Promise<unknown> = Promise.resolve();
+
 export async function rescheduleReminders(subs: Subscription[]): Promise<number> {
+  const run = inFlight.then(
+    () => scheduleNow(subs),
+    () => scheduleNow(subs),
+  );
+  // Swallowed on this handle only: the caller still receives the real promise,
+  // but a rejection here must not poison every later reschedule in the chain.
+  inFlight = run.catch(() => 0);
+  return run;
+}
+
+async function scheduleNow(subs: Subscription[]): Promise<number> {
   const { state } = await getNotifPermission();
   if (state !== 'granted') return 0;
 
