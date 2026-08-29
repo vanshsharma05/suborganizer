@@ -1,7 +1,8 @@
 import * as Notifications from 'expo-notifications';
 import { Subscription } from './api';
 import { fmtMoney } from './currency';
-import { parseISODate } from './dates';
+import { currentRenewal } from './cycles';
+import { parseISODate, todayISO } from './dates';
 import { TRIAL_WARNING_DAYS, trialDaysLeft } from './trials';
 import { subDays, isAfter } from 'date-fns';
 
@@ -73,13 +74,41 @@ function at9am(d: Date): Date {
  * nothing that affects a reminder has actually changed, which is the common
  * case: every pull-to-refresh hands back a new array of identical rows.
  */
-function signatureOf(subs: Subscription[]): string {
+/**
+ * Where each subscription's renewal has actually got to.
+ *
+ * `next_renewal` is where the renewal was last *written*, and it only moves when
+ * somebody taps Keep or the scan reconciles it. For anyone who does not open the
+ * app every cycle it drifts into the past — and a date in the past sits before
+ * every reminder window, so the scheduling loop below skipped it and no
+ * notification was ever created.
+ *
+ * That failure was invisible from inside the app. The dashboard rolls the date
+ * forward for display, so the reminder list looked right; only the notification,
+ * the part that actually reaches the user, was missing. And it failed hardest
+ * for exactly the people the feature exists for: the ones not opening the app.
+ *
+ * The same rolled date has to feed the signature, or the cache defeats the fix.
+ * Keying on the stored date means a subscription whose reminder has already
+ * fired produces an unchanged signature forever, so the next cycle is never
+ * scheduled — one reminder, ever, and then silence.
+ */
+function withCurrentRenewal(subs: Subscription[]): { sub: Subscription; renewal: string }[] {
+  const today = todayISO();
   return subs
     .filter((s) => s.status === 'active')
-    .map((s) =>
+    .map((s) => ({
+      sub: s,
+      renewal: currentRenewal(s.next_renewal, s.billing_cycle, today, s.anchor_day),
+    }));
+}
+
+function signatureOf(rolled: { sub: Subscription; renewal: string }[]): string {
+  return rolled
+    .map(({ sub: s, renewal }) =>
       // Only the fields a scheduled reminder is built from. A change to notes or
       // brand colour must not cost twenty bridge calls.
-      [s.id, s.next_renewal, s.reminder_days_before ?? 3, s.is_trial ? 1 : 0, s.trial_ends ?? '',
+      [s.id, renewal, s.reminder_days_before ?? 3, s.is_trial ? 1 : 0, s.trial_ends ?? '',
         s.amount, s.currency, s.name].join('~'),
     )
     .sort()
@@ -97,7 +126,8 @@ export async function rescheduleReminders(subs: Subscription[]): Promise<number>
   const { state } = await getNotifPermission();
   if (state !== 'granted') return 0;
 
-  const signature = signatureOf(subs);
+  const rolled = withCurrentRenewal(subs);
+  const signature = signatureOf(rolled);
   if (signature === lastSignature) return 0;
 
   try {
@@ -111,9 +141,7 @@ export async function rescheduleReminders(subs: Subscription[]): Promise<number>
     const now = new Date();
     let scheduled = 0;
 
-    for (const s of subs) {
-      if (s.status !== 'active') continue;
-
+    for (const { sub: s, renewal } of rolled) {
       const money = fmtMoney(s.amount, s.currency);
 
       // --- trial conversion ------------------------------------------------
@@ -148,7 +176,8 @@ export async function rescheduleReminders(subs: Subscription[]): Promise<number>
       }
 
       // --- ordinary renewal ------------------------------------------------
-      const renew = parseISODate(s.next_renewal);
+      // The rolled date, not the stored one. See withCurrentRenewal.
+      const renew = parseISODate(renewal);
       if (!renew) continue;
       const daysBefore = s.reminder_days_before ?? 3;
       const fireDate = at9am(subDays(renew, daysBefore));
