@@ -494,7 +494,37 @@ export function extractMoney(text: string): Money | undefined {
   }
 
   if (!found.length) return undefined;
-  return found.reduce((best, cur) => (cur.amount > best.amount ? cur : best));
+
+  /*
+   * Largest wins — but only among amounts in the same currency.
+   *
+   * Comparing bare numbers across currencies is meaningless, and it was the
+   * rule: a receipt carrying "$50.00" and "₹500" picked 500, because 500 is
+   * greater than 50. The user is then tracking a ₹500 subscription that costs
+   * them about ₹4,200, and every total, every audit finding and every renewal
+   * reminder in the app inherits that number.
+   *
+   * Receipts really do carry two currencies — a US merchant showing a local
+   * equivalent, a card statement line quoting the settled amount alongside the
+   * billed one — so this is not a hypothetical shape.
+   *
+   * The currency that appears most often wins the tie, because the one being
+   * charged is the one the receipt talks about most: the header, the line item
+   * and the total are all in it, while the conversion is usually mentioned once
+   * in parentheses. Ties beyond that fall to the first seen, which is document
+   * order and therefore the top of the receipt.
+   */
+  const counts = new Map<string, number>();
+  for (const m of found) counts.set(m.currency, (counts.get(m.currency) ?? 0) + 1);
+
+  let dominant = found[0].currency;
+  for (const [currency, n] of counts) {
+    if (n > (counts.get(dominant) ?? 0)) dominant = currency;
+  }
+
+  return found
+    .filter((m) => m.currency === dominant)
+    .reduce((best, cur) => (cur.amount > best.amount ? cur : best));
 }
 
 // ------------------------------------------------------------------- cycles --

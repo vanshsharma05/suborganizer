@@ -90,6 +90,27 @@ describe('classify', () => {
 });
 
 describe('extractMoney', () => {
+  /**
+   * The rule was "largest number wins", with no regard for what it was
+   * denominated in — so a receipt carrying both "$50.00" and "₹500" picked 500,
+   * because 500 is greater than 50. The user then tracks a ₹500 subscription
+   * that actually costs them about ₹4,200, and every total, audit finding and
+   * reminder in the app is built on that number.
+   */
+  it('does not compare amounts across currencies', () => {
+    expect(extractMoney('Total $50.00 charged (approx ₹500)')).toEqual({
+      amount: 50,
+      currency: 'USD',
+    });
+  });
+
+  /** The currency mentioned most often is the one being charged. */
+  it('prefers the currency the receipt actually talks in', () => {
+    const money = extractMoney('Amount ₹830 · Subtotal ₹830 · Tax ₹0 · was $9.99');
+    expect(money?.currency).toBe('INR');
+    expect(money?.amount).toBe(830);
+  });
+
   it('reads rupees in several notations', () => {
     expect(extractMoney('Total ₹649')).toEqual({ amount: 649, currency: 'INR' });
     expect(extractMoney('Rs. 1,499 charged')).toEqual({ amount: 1499, currency: 'INR' });
