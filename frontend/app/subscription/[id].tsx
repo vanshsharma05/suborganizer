@@ -41,6 +41,7 @@ import { DateSheet } from '@/src/date-sheet';
 import { CURRENCIES, fmtMoney, symbolFor } from '@/src/currency';
 import { anchorDayOf, monthlyEquivalent } from '@/src/cycles';
 import { addDaysISO, parseISODate, toISODate } from '@/src/dates';
+import { parseAmount } from '@/src/validate';
 import { chargeDates, spentSince, trackedDays } from '@/src/spend-history';
 import {
   cancelledAtStore, describePaymentMethod, unpackPaymentMethod, type PaymentKind,
@@ -232,7 +233,11 @@ function Form({
     );
   };
 
-  const numeric = Number.parseFloat(amount);
+  // parseAmount, not parseFloat. decimal-pad shows the locale's separator, so a
+  // European keyboard offers a comma and Indian users type grouping commas from
+  // habit — and parseFloat turned '12,50' into 12 and '1,299' into 1, both of
+  // which passed the isFinite check below and saved without complaint.
+  const numeric = parseAmount(amount);
   const valid = Number.isFinite(numeric) && numeric >= 0;
   const monthly = useMemo(
     () => (valid ? monthlyEquivalent(numeric, cycle) : 0),
