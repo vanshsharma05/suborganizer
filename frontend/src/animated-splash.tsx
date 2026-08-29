@@ -190,11 +190,29 @@ export function AnimatedSplash({
     leaving.current = true;
     onFadeStart?.();
 
+    /*
+     * `onFinish` fires whether or not the fade completed.
+     *
+     * It used to be guarded by `if (finished)`, and that guard could strand the
+     * app. The exit effect is one-shot — `leaving.current` blocks every later
+     * run, including the hard cap — so a fade that never reports completion is
+     * a splash that never unmounts. The root layout renders it as
+     * `{!splashDone && <Splash />}`, so the app sits underneath a full-screen
+     * overlay, looking frozen, until it is force-quit.
+     *
+     * An interrupted fade is not exotic: backgrounding the app during the
+     * 400-odd milliseconds it runs is enough on either platform.
+     *
+     * Calling it regardless is safe. Unmounting a half-faded overlay reveals the
+     * app, which is exactly what the fade was working towards — the worst case
+     * is that the last frames of a transition are skipped, and that is a far
+     * better outcome than never arriving at all.
+     */
     overlay.value = withTiming(
       0,
       { duration: plan.fade, easing: Easing.inOut(Easing.quad) },
-      (finished) => {
-        if (finished) runOnJS(onFinish)();
+      () => {
+        runOnJS(onFinish)();
       },
     );
   }, [plan, floorDone, ready, capped, overlay, onFinish, onFadeStart]);
