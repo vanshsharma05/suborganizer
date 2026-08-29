@@ -33,6 +33,7 @@ import {
   isIgnoredSender,
   isPaymentProcessor,
   lookupMerchant,
+  queryExcludableDomains,
   merchantFromSubject,
   Money,
   parseSender,
@@ -183,6 +184,16 @@ const DEPTHS: Record<ScanDepth, { window: string; max: number; bodies: number }>
  * match every newsletter ever sent and were crowding genuine billing mail out
  * of the results, so they are deliberately absent.
  */
+/**
+ * How much of the query may be spent excluding noisy senders.
+ *
+ * Gmail rejects an over-long `q`, and a rejected query fails the entire scan —
+ * so this is a hard budget rather than a hope. The exclusions are worth having
+ * but not worth risking the scan for, and they are appended last so a truncated
+ * list costs a little precision instead of everything.
+ */
+const EXCLUDE_BUDGET = 900;
+
 function buildQuery(window: string): string {
   const terms = [
     'subscription', 'subscriptions', 'membership', 'member',
@@ -194,7 +205,28 @@ function buildQuery(window: string): string {
     '"payment to"', '"thanks for your payment"',
     'cancelled', 'canceled', '"sorry to see you go"',
   ];
-  return `${window} -in:spam -in:trash {${terms.join(' ')}}`;
+  const base = `${window} -in:spam -in:trash {${terms.join(' ')}}`;
+
+  /*
+   * Banks and card issuers are dropped at the source rather than after fetching.
+   *
+   * The message cap is a real budget — 300 on a quick scan — and for an Indian
+   * mailbox the loudest senders matching "payment received" and "billed" are
+   * HDFC, ICICI, CRED and the rest. They were being fetched, classified, and
+   * thrown away by isIgnoredSender, having already displaced genuine receipts
+   * from the cap. A subscription that falls outside it is never seen at all.
+   *
+   * Excluding them makes the scan both faster and more accurate, which is rare
+   * enough to be worth the extra line.
+   */
+  let exclusions = '';
+  for (const domain of queryExcludableDomains()) {
+    const next = `${exclusions} -from:${domain}`;
+    if (next.length > EXCLUDE_BUDGET) break;
+    exclusions = next;
+  }
+
+  return `${base}${exclusions}`;
 }
 
 // ----------------------------------------------------------------- scan --
@@ -471,6 +503,28 @@ function pickMessagesNeedingBody(
   const here = new Set(available);
   const wanted: { id: string; date: number }[] = [];
 
+  /*
+   * Round-robin across merchants, not newest-first across everything.
+   *
+   * The budget used to be spent by global date: two candidates were collected
+   * per group, then the whole pile was sorted newest-first and the top `limit`
+   * taken. That hands the entire budget to whoever emails most. A service
+   * charging weekly produces four receipts a month; one charging yearly
+   * produces one. Sorted together, the weekly merchant's receipts fill the list
+   * and the yearly plan never gets a body fetched at all.
+   *
+   * No body means no amount, which means the subscription is imported at zero
+   * with `low` confidence — and yearly plans are the expensive ones, the ones
+   * people genuinely forget, and the ones the savings audit has the most to say
+   * about. The budget was being spent in exact inverse proportion to value.
+   *
+   * So: every group gets its best candidate before any group gets its second.
+   * The same 30 fetches now cover 30 merchants instead of 15 merchants twice.
+   * Within a round it is still newest-first, because the most recent receipt is
+   * the one that prices the plan as it stands today.
+   */
+  const perGroup: { picks: { id: string; date: number }[]; unpriced: boolean }[] = [];
+
   for (const group of groups.values()) {
     const pricedAlready = group.events.some((e) => e.money);
     const paymentKnown = group.events.some((e) => e.payment);
@@ -480,14 +534,36 @@ function pickMessagesNeedingBody(
       .filter((e) => (e.kind === 'charge' || e.kind === 'start') && here.has(e.messageId))
       .sort((a, b) => b.date - a.date);
 
-    // The two most recent are enough to price the plan.
-    for (const e of payments.slice(0, 2)) wanted.push({ id: e.messageId, date: e.date });
+    // Two is enough to price a plan: the latest charge, and one to compare it
+    // against. A third would buy nothing the gap measurement does not already
+    // get from the headers.
+    const picks = payments.slice(0, 2).map((e) => ({ id: e.messageId, date: e.date }));
+    if (picks.length) perGroup.push({ picks, unpriced: !pricedAlready });
   }
 
-  return wanted
-    .sort((a, b) => b.date - a.date)
-    .slice(0, limit)
-    .map((w) => w.id);
+  /*
+   * Groups with no amount at all go first.
+   *
+   * A group that already holds an amount from a subject line is here only for
+   * its payment method, which is a nicety. A group with nothing imports at zero
+   * unless this pass rescues it, so it has the stronger claim on a scarce fetch.
+   */
+  perGroup.sort((a, b) => Number(b.unpriced) - Number(a.unpriced));
+
+  for (let round = 0; wanted.length < limit; round++) {
+    let placed = false;
+    for (const { picks } of perGroup) {
+      if (round >= picks.length) continue;
+      wanted.push(picks[round]);
+      placed = true;
+      if (wanted.length >= limit) break;
+    }
+    if (!placed) break; // every group exhausted before the budget was
+  }
+
+  // Newest first so the most informative bodies arrive while the progress bar
+  // is still moving, and a cancelled scan keeps the useful half.
+  return wanted.sort((a, b) => b.date - a.date).map((w) => w.id);
 }
 
 /**

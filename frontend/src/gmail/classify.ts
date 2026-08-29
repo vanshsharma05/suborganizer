@@ -383,6 +383,30 @@ const IGNORED_DOMAINS = [
  * on both lists because they do sell memberships — the catalog's `requires`
  * gate lets those specific mails through, and this only blocks the rest.
  */
+/**
+ * Ignored domains that are safe to exclude in the Gmail query itself.
+ *
+ * `isIgnoredSender` drops these *after* the message has been fetched, and
+ * fetching costs both time and budget: the scan caps at 300 messages (800 on a
+ * deep run), and for an Indian mailbox the banks and card apps are the loudest
+ * senders matching "payment received", "billed" and "statement". Every one of
+ * them fetched is a slot a real receipt does not get, and a subscription that
+ * falls outside the cap is never seen at all — no later pass can rescue it.
+ *
+ * Derived from the two lists rather than written out again, because a hand-kept
+ * third copy would drift the first time someone adds a merchant.
+ *
+ * The catalog subtraction is the part that matters. Five domains are in both
+ * lists — icloud.com, linkedin.com, uber.com, zomato.com, swiggy.in — and they
+ * are ignored *only* when they have no catalog entry, because iCloud+, LinkedIn
+ * Premium, Uber One, Zomato Gold and Swiggy One are real subscriptions people
+ * pay for. Excluding those at the query would lose all five silently, which is
+ * exactly the kind of "optimisation" that quietly makes the product worse.
+ */
+export function queryExcludableDomains(): string[] {
+  return IGNORED_DOMAINS.filter((d) => !BY_DOMAIN.has(d));
+}
+
 export function isIgnoredSender(sender: Sender, hasCatalogEntry: boolean): boolean {
   if (hasCatalogEntry) return false;
   return IGNORED_DOMAINS.includes(sender.domain);

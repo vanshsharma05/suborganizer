@@ -6,6 +6,7 @@ import {
   isIgnoredSender,
   parseSender,
   registrableDomain,
+  queryExcludableDomains,
 } from './classify';
 
 describe('isBankingNoise — credit-card bills must not become subscriptions', () => {
@@ -191,5 +192,33 @@ describe('isIgnoredSender', () => {
 
   it('keeps an unknown merchant', () => {
     expect(isIgnoredSender(parseSender('billing@somesaas.io'), false)).toBe(false);
+  });
+});
+
+describe('queryExcludableDomains', () => {
+  /**
+   * The whole point of subtracting the catalog.
+   *
+   * These five sit in both lists, and isIgnoredSender only drops them when the
+   * sender has no catalog entry — because iCloud+, LinkedIn Premium, Uber One,
+   * Zomato Gold and Swiggy One are subscriptions people actually pay for.
+   * Excluding them in the Gmail query would lose all five with no error and no
+   * trace, which is the worst shape a bug can take in a scanner.
+   */
+  it('never excludes a domain that is also a known merchant', () => {
+    const excludable = queryExcludableDomains();
+
+    for (const domain of ['icloud.com', 'linkedin.com', 'uber.com', 'zomato.com', 'swiggy.in']) {
+      expect(excludable).not.toContain(domain);
+    }
+  });
+
+  /** It still has to exclude the thing it exists for. */
+  it('excludes the banks and card issuers', () => {
+    const excludable = queryExcludableDomains();
+
+    expect(excludable).toContain('hdfcbank.com');
+    expect(excludable).toContain('icicibank.com');
+    expect(excludable).toContain('cred.club');
   });
 });
