@@ -94,22 +94,44 @@ function toSub(row: Record<string, any>): Subscription {
   return { ...row, amount: Number(row.amount) } as Subscription;
 }
 
+/**
+ * The signed-in user's id, from the session already on the device.
+ *
+ * `getUser()` is the obvious call and the wrong one: it always issues
+ * `GET /auth/v1/user` over the network, so every write that needed an id paid
+ * for a round trip before it could start. Adding a subscription cost two
+ * requests, one of which only re-read a value the access token already carries.
+ * On mobile data that is a visible pause on the one action the app exists for.
+ *
+ * `getSession()` reads from storage and refreshes only when the token has
+ * expired.
+ *
+ * This is not a security shortcut. The id is never what protects anything —
+ * `subs: insert own` checks `auth.uid() = user_id` inside Postgres against the
+ * JWT, so a client that lied here would have its insert rejected. The id is a
+ * convenience for filling the column, and the server does not take our word.
+ */
 async function currentUserId(): Promise<string> {
-  const { data } = await supabase.auth.getUser();
-  if (!data.user) throw new Error('Not signed in');
-  return data.user.id;
+  const { data } = await supabase.auth.getSession();
+  const id = data.session?.user.id;
+  if (!id) throw new Error('Not signed in');
+  return id;
 }
 
 // ------------------------------------------------------------------ profile --
 
 export async function fetchProfile(): Promise<User | null> {
-  const { data: auth } = await supabase.auth.getUser();
-  if (!auth.user) return null;
+  // Session, not getUser — see currentUserId. This runs on every cold start and
+  // on every foreground, so the saved round trip is the one the user waits on
+  // before the dashboard can draw anything.
+  const { data: auth } = await supabase.auth.getSession();
+  const account = auth.session?.user;
+  if (!account) return null;
 
   const { data: profile, error } = await supabase
     .from('profiles')
     .select('name, is_pro, primary_currency')
-    .eq('id', auth.user.id)
+    .eq('id', account.id)
     .single();
 
   // The row is created by a trigger on signup. If it is somehow missing, fall
@@ -119,13 +141,13 @@ export async function fetchProfile(): Promise<User | null> {
   }
 
   return {
-    id: auth.user.id,
-    email: auth.user.email ?? '',
+    id: account.id,
+    email: account.email ?? '',
     // Not `profile.name ?? localPart`: for anyone who signed in with Apple and
     // chose "Hide My Email", the local part is ten characters of hex, and the
     // signup trigger has already stored it *as* their name. greetingName knows
     // what that looks like. See apple.ts.
-    name: greetingName({ storedName: profile?.name, email: auth.user.email }),
+    name: greetingName({ storedName: profile?.name, email: account.email }),
     is_pro: profile?.is_pro ?? false,
     primary_currency: profile?.primary_currency ?? 'INR',
   };
