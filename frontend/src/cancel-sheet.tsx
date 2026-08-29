@@ -13,6 +13,8 @@
  */
 
 import React from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import Animated, { SlideInDown } from 'react-native-reanimated';
 import {
   Linking,
   Modal,
@@ -38,6 +40,10 @@ export function CancelSheet({
   onClose: () => void;
   onConfirmCancelled: () => void;
 }) {
+  // Before the early return: hooks cannot be called conditionally, and this one
+  // is why the null check below sits after it rather than first.
+  const insets = useSafeAreaInsets();
+
   if (!sub) return null;
 
   const guide = cancelGuideFor(sub);
@@ -63,13 +69,30 @@ export function CancelSheet({
     <Modal
       visible
       transparent
-      animationType="slide"
+      // fade + SlideInDown, matching the paywall, the date picker and the usage
+      // review. Modal's own "slide" moves the scrim with the panel, so the
+      // screen behind went dim in one motion instead of settling first — the
+      // one sheet in the app that arrived differently from the other three.
+      animationType="fade"
       onRequestClose={onClose}
       statusBarTranslucent
     >
       <Pressable style={s.backdrop} onPress={onClose} />
 
-      <View style={s.sheet} testID="cancel-sheet">
+      {/*
+        The real inset, not a number that happened to be right on one phone.
+
+        This was `paddingBottom: 34` — the home-indicator inset of a notched
+        iPhone, hardcoded. Every other sheet in the app uses insets.bottom, and
+        34 is wrong everywhere except the device it was measured on: too much on
+        a non-notched iPhone, and short of Android's three-button navigation bar
+        at roughly 48, which put the buttons underneath it.
+      */}
+      <Animated.View
+        entering={SlideInDown.duration(300)}
+        style={[s.sheet, { paddingBottom: insets.bottom + 18 }]}
+        testID="cancel-sheet"
+      >
         <View style={s.grabber} />
 
         <View style={s.head}>
@@ -117,7 +140,7 @@ export function CancelSheet({
         <Pressable onPress={onClose} style={s.laterBtn} testID="cancel-sheet-later">
           <Text style={s.laterText}>Not yet</Text>
         </Pressable>
-      </View>
+      </Animated.View>
     </Modal>
   );
 }
@@ -130,7 +153,6 @@ const s = StyleSheet.create({
     borderTopRightRadius: 28,
     paddingHorizontal: 22,
     paddingTop: 10,
-    paddingBottom: 34,
   },
   grabber: {
     alignSelf: 'center', width: 40, height: 4, borderRadius: 2,
