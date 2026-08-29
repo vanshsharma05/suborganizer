@@ -131,10 +131,19 @@ function redirectUri(id: string): string {
 
 // ------------------------------------------------------------------- store --
 
+/**
+ * The signed-in user's id, from the session already on the device.
+ *
+ * Not `getUser()`, which always issues GET /auth/v1/user. listMailboxes below
+ * runs from a useFocusEffect on both the Scan and Account screens, so that
+ * version put a network round trip on the path of simply opening a screen —
+ * to read an id the access token already carries. See api.ts, same change.
+ */
 async function currentUserId(): Promise<string> {
-  const { data } = await supabase.auth.getUser();
-  if (!data.user) throw new GmailAuthError('Not signed in');
-  return data.user.id;
+  const { data } = await supabase.auth.getSession();
+  const id = data.session?.user.id;
+  if (!id) throw new GmailAuthError('Not signed in');
+  return id;
 }
 
 /**
@@ -145,9 +154,10 @@ async function currentUserId(): Promise<string> {
  * place that decision is made.
  */
 export async function listMailboxes(): Promise<Mailbox[]> {
-  const { data } = await supabase.auth.getUser();
-  if (!data.user) return [];
-  return forUser(await readMailboxes(), data.user.id);
+  const { data } = await supabase.auth.getSession();
+  const id = data.session?.user.id;
+  if (!id) return [];
+  return forUser(await readMailboxes(), id);
 }
 
 // ------------------------------------------------------------------- flows --
@@ -246,8 +256,10 @@ export async function connectMailbox(): Promise<Mailbox> {
 /**
  * A usable access token, refreshing silently if needed.
  *
- * Returns null rather than throwing when there is simply no grant yet, so the
- * caller can distinguish "never connected" from "connection broke".
+ * Throws GmailAuthError when the grant is gone — expired without a refresh
+ * token, or revoked in the Google account — having first dropped that inbox so
+ * the next scan does not retry a grant that cannot work. The other inboxes are
+ * untouched and their scans still run.
  */
 export async function accessTokenFor(mailbox: Mailbox): Promise<string> {
   if (!needsRefresh(mailbox)) return mailbox.accessToken;
@@ -286,13 +298,29 @@ export async function accessTokenFor(mailbox: Mailbox): Promise<string> {
   }
 }
 
-/** Best-effort revoke with Google. Failure is not worth telling anyone about. */
+/**
+ * Best-effort revoke with Google. Failure is not worth telling anyone about.
+ *
+ * The token goes in the body, not the query string. The old version declared
+ * `Content-Type: application/x-www-form-urlencoded` and then sent no body at
+ * all, interpolating the token into the URL unencoded instead — and Google's
+ * refresh tokens are not URL-safe. One containing `+` arrives decoded as a
+ * space, Google fails to match it, and the revoke silently does nothing.
+ *
+ * That failure is worse than it sounds. The local copy is deleted either way,
+ * so the user is told the inbox is disconnected and the app stops showing it —
+ * while the grant is still live in their Google account, able to read their
+ * mail. A privacy promise the app was quietly not keeping.
+ */
 async function revoke(mailbox: Mailbox): Promise<void> {
   try {
-    await fetch(
-      `https://oauth2.googleapis.com/revoke?token=${mailbox.refreshToken ?? mailbox.accessToken}`,
-      { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' } },
-    );
+    await fetch('https://oauth2.googleapis.com/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        token: mailbox.refreshToken ?? mailbox.accessToken,
+      }).toString(),
+    });
   } catch {
     // Offline: the local copy is gone, which is what matters for this device.
   }
@@ -317,5 +345,9 @@ export async function disconnectMailbox(id: string): Promise<void> {
 export async function disconnectGmail(): Promise<void> {
   const all = await readMailboxes();
   await writeMailboxes([]);
-  for (const m of all) await revoke(m);
+  // In parallel: logout awaits this, and revoking three inboxes one after
+  // another made signing out wait for three round trips in series — each of
+  // which can hang on a bad connection, which is exactly when someone is most
+  // likely to be jabbing at the button.
+  await Promise.all(all.map((m) => revoke(m)));
 }

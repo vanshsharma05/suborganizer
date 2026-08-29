@@ -46,6 +46,36 @@ type RawPart = {
 
 // ------------------------------------------------------------------ plumbing --
 
+/**
+ * How long to wait before the next attempt.
+ *
+ * Two things the plain `400 * 2 ** attempt` got wrong, both of which only show
+ * up under the concurrency this file actually runs at.
+ *
+ * **Retry-After is Google's own answer** and was being ignored. On a quota
+ * error it is not a hint — retrying sooner than asked is how a rate limit
+ * becomes a longer rate limit, and Gmail quota is a real cost here.
+ *
+ * **No jitter, with eight requests in flight.** All eight hit the same 429 in
+ * the same instant, all eight slept exactly 400ms, and all eight woke together
+ * to hammer the endpoint again — a herd of our own making, rebuilt on every
+ * attempt. Equal jitter keeps a sensible floor and spreads the wake-ups across
+ * the second half of the window.
+ *
+ * Capped at 30s: past that the scan should fail and say so rather than appear
+ * to hang.
+ */
+function backoffMs(attempt: number, res?: Response): number {
+  const header = res?.headers.get('retry-after');
+  if (header) {
+    const seconds = Number(header);
+    if (Number.isFinite(seconds) && seconds > 0) return Math.min(seconds * 1000, 30_000);
+  }
+
+  const window = Math.min(400 * 2 ** attempt, 30_000);
+  return window / 2 + Math.random() * (window / 2);
+}
+
 async function call<T>(path: string, token: string, params: Record<string, string | string[]>): Promise<T> {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
@@ -71,7 +101,7 @@ async function call<T>(path: string, token: string, params: Record<string, strin
       // Timed out or the connection dropped. Both are transient by nature, so
       // back off and try again rather than failing the whole scan.
       if (attempt >= 4) throw new Error('Gmail did not respond. Check your connection and scan again.');
-      await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
+      await new Promise((r) => setTimeout(r, backoffMs(attempt)));
       continue;
     } finally {
       clearTimeout(timer);
@@ -98,7 +128,7 @@ async function call<T>(path: string, token: string, params: Record<string, strin
         if (attempt >= 4) {
           throw new Error('Gmail sent something we could not read. Check your connection and scan again.');
         }
-        await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
+        await new Promise((r) => setTimeout(r, backoffMs(attempt)));
         continue;
       }
     }
@@ -121,7 +151,8 @@ async function call<T>(path: string, token: string, params: Record<string, strin
     }
 
     if (attempt >= 4) throw new Error(`Gmail request failed (${res.status}) after retries`);
-    await new Promise((r) => setTimeout(r, 400 * 2 ** attempt));
+    // `res` passed so a 429 carrying Retry-After is obeyed rather than guessed at.
+    await new Promise((r) => setTimeout(r, backoffMs(attempt, res)));
   }
 }
 
