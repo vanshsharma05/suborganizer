@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import * as AppleAuthentication from 'expo-apple-authentication';
+import { GoogleSignin } from '@react-native-google-signin/google-signin';
 import * as AuthSession from 'expo-auth-session';
 import Constants from 'expo-constants';
 import * as Crypto from 'expo-crypto';
@@ -110,6 +111,44 @@ function userFromSession(u: {
     is_pro: false,
     primary_currency: 'INR',
   };
+}
+
+/**
+ * An ID token from the OS account picker, or null to fall back to the browser.
+ *
+ * Returns the string 'cancelled' when the user dismissed the picker, which is a
+ * decision rather than a failure and must not open a browser behind them.
+ *
+ * Every failure path returns null on purpose. The reasons this can fail —
+ * Play Services missing or out of date, an unregistered signing fingerprint, a
+ * device with no Google account — are all conditions where the browser flow
+ * still works, so none of them is worth showing anybody.
+ */
+async function nativeGoogleIdToken(): Promise<string | null | 'cancelled'> {
+  const webClientId = process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID;
+  const iosClientId = process.env.EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID;
+  if (!webClientId) return null;
+
+  try {
+    GoogleSignin.configure({
+      // Android mints its token against the *web* client, not the Android one.
+      // The Android client still matters -- it is what the signing fingerprint
+      // is registered on -- but it never appears here, which is the single most
+      // confusing thing about this API.
+      webClientId,
+      iosClientId,
+    });
+
+    await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: false });
+    const result = await GoogleSignin.signIn();
+
+    if (result.type === 'cancelled') return 'cancelled';
+    return result.data?.idToken ?? null;
+  } catch (e) {
+    // Includes DEVELOPER_ERROR, which is what an unregistered SHA-1 looks like.
+    if (__DEV__) console.warn('[auth] native Google unavailable:', e);
+    return null;
+  }
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -263,7 +302,52 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { needsConfirmation: !data.session };
   }, []);
 
+  /**
+   * Google, natively where possible and through the browser where not.
+   *
+   * The browser flow below works, and is what shipped, but everything users
+   * complain about lives inside it. Google's consent screen names the OAuth
+   * redirect host, which is Supabase's — so people are asked to "continue to
+   * enygjgbohhpmgwrxclhl.supabase.co", a domain they have never heard of, and
+   * then shown an unverified-app warning on top. It is three screens and a
+   * scare to sign in.
+   *
+   * Apple has never had any of this, and the reason is structural rather than
+   * anything to do with Apple: `signInWithIdToken` takes a token the OS already
+   * holds, so there is no browser, no consent screen and no third party to
+   * name. Google supports exactly the same thing.
+   *
+   * So: ask the OS first, fall back to the browser if it will not answer.
+   *
+   * The fallback is not defensive padding. Native sign-in on Android checks the
+   * app's signing fingerprint against an Android OAuth client, and this app is
+   * signed by Play with a key whose SHA-1 may not be registered — the runbook
+   * flags it as unverified. If it is missing, the native call fails with
+   * DEVELOPER_ERROR and this quietly does what it has always done. Register the
+   * fingerprint and native starts working on its own, with no new build.
+   */
   const signInWithGoogle = useCallback(async () => {
+    const nativeToken = await nativeGoogleIdToken();
+    if (nativeToken === 'cancelled') return;
+
+    if (nativeToken) {
+      const { error: idError } = await supabase.auth.signInWithIdToken({
+        provider: 'google',
+        token: nativeToken,
+      });
+      if (!idError) return;
+
+      /*
+       * Supabase rejected a token Google was happy to mint.
+       *
+       * That means the token's audience is not in the project's accepted list —
+       * a client id added on one side and not the other. Falling through to the
+       * browser keeps the user signed in while that is sorted out, rather than
+       * turning a configuration mismatch into a locked door.
+       */
+      if (__DEV__) console.warn('[auth] native Google token refused:', idError.message);
+    }
+
     const redirectTo = AuthSession.makeRedirectUri({
       scheme: appScheme(),
       path: 'auth-callback',
