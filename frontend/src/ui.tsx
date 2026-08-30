@@ -789,7 +789,27 @@ export function EmptyState({
       <Text style={empty.title}>{title}</Text>
       <Text style={empty.body}>{body}</Text>
       {actionLabel !== undefined && onAction !== undefined && (
-        <Button label={actionLabel} onPress={onAction} full={false} size="md" style={{ marginTop: 6 }} />
+        <Button
+          label={actionLabel}
+          onPress={onAction}
+          full={false}
+          size="md"
+          /*
+           * `alignSelf: 'center'`, and it has to be said here.
+           *
+           * The wrapper centres its children, and the icon, title and body all
+           * obey it. Button does not: `full={false}` sets alignSelf to
+           * 'flex-start', and alignSelf on a child overrides the parent's
+           * alignItems — so the one interactive thing on an otherwise centred
+           * empty state sat hard against the left edge, under text that did
+           * not. It read as a mistake because it was one.
+           *
+           * Set here rather than by changing Button's default, which is right
+           * everywhere else: a button in a left-aligned column should hug the
+           * left and not stretch to the width of its longest sibling.
+           */
+          style={{ marginTop: 6, alignSelf: 'center' }}
+        />
       )}
     </View>
   );
