@@ -7,9 +7,13 @@ job for Apple's review video.
 **Where this goes:** Google Cloud Console → Google Auth Platform → **Data
 Access** → *Your restricted scopes* → Gmail scopes.
 
-**State as of writing:** branding verified; the two fields below are filled; the
-YouTube link is not, and it is required, so nothing has been submitted yet. The
-video is the only outstanding item.
+**State as of 30 Aug 2026:** branding verified; the two fields below are filled;
+the video link is not, and it is required, so nothing has been submitted yet.
+
+**Two gates, not one.** The video gets the submission accepted. The *security
+assessment* is what decides whether the answer takes weeks or months - see
+section 5. The justification text below is written the way it is specifically to
+argue this app out of the assessment, so do not reword it casually.
 
 ---
 
@@ -31,26 +35,24 @@ more evidence to produce and more surface to be rejected on.
 
 ## 2. How will the scopes be used?
 
-969 characters, against a 1000 limit. Do not pad it.
+979 characters, against a 1000 limit. Do not pad it - there is no room.
 
 ```
-SubOrganizer is a subscription tracker. It finds recurring subscriptions a user
-has forgotten by recognising them in their own email receipts.
+SubOrganizer finds subscriptions users have forgotten by recognising them in
+their own email receipts.
 
-It must read the body of subscription emails - receipts, renewal notices,
-cancellations - because the data it needs exists only there: merchant, amount,
-currency, billing cycle and renewal date.
+It must read the body of receipts and renewal notices because the data it needs
+exists only there: merchant, amount, currency, billing cycle and renewal date.
+No narrower scope works: gmail.metadata returns headers only, so amounts and
+cycles cannot be obtained, and no narrower read scope exposes message content.
+The app never sends, modifies or deletes mail, so no write scope is requested.
 
-No narrower scope works. gmail.metadata returns headers only, with no body, so
-amounts and billing cycles cannot be obtained. There is no read scope narrower
-than gmail.readonly that exposes message content. The app never sends, modifies
-or deletes mail, so no write scope is requested.
-
-Messages are parsed on the device and never uploaded to our servers. Only the
-subscription records the user reviews and approves are saved: name, amount,
-currency, cycle, renewal date. Email content is never stored, sold, used for
-advertising or used to train models. Connecting Gmail is optional and the app is
-fully functional without it.
+All Gmail access happens on the device. The app calls the Gmail API directly and
+parses messages there. Neither message content nor the OAuth tokens ever reach a
+server we operate - tokens are held only in the device's app storage - so no
+backend of ours can read Gmail data. Only the subscriptions the user approves
+are saved: name, amount, currency, cycle, renewal date. Email content is never
+stored, sold, used for ads or to train models. Connecting Gmail is optional.
 ```
 
 Every claim in that paragraph was checked against the code before it was
@@ -128,6 +130,10 @@ that one is for App Review and has no mail in it.
 App: SubOrganizer (com.suborganizer.app), live on Google Play at
 https://play.google.com/store/apps/details?id=com.suborganizer.app
 
+All Gmail reading happens on the device. No server we operate holds Gmail
+message content or the OAuth tokens, so no backend of ours can reach a user's
+mailbox.
+
 Gmail access is optional and is not required to sign in or to use the app. It is
 requested only when the user opens the Scan screen and chooses to connect a
 mailbox, and can be disconnected at any time from the Account screen, which also
@@ -152,6 +158,49 @@ with no Gmail involvement at all. So the cap is survivable — but it is a hard
 wall at user 101, and it should be cleared before the scan is marketed rather
 than after.
 
-Expect the restricted-scope review to be slow. `gmail.readonly` normally
-requires a third-party CASA security assessment, which costs money and runs to
-months rather than weeks. Start it early; do not plan around it finishing soon.
+## The security assessment, and the case against needing one
+
+`gmail.readonly` is a restricted scope, and Google's rule
+(<https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification>)
+reads:
+
+> Every app that requests access to Google users' restricted data **and has the
+> ability to access data from or through a third-party server** must go through
+> a security assessment.
+
+The second half is a condition, not decoration, and SubOrganizer does not meet
+it. Verified in the code on 30 Aug 2026:
+
+| Claim | Evidence |
+|---|---|
+| Gmail is called from the device, not a server | `src/gmail/client.ts` - plain `fetch` to googleapis.com |
+| Tokens live on the device only | `src/gmail/mailboxes.ts` - AsyncStorage, `STORE_KEY` |
+| No mailbox table exists server-side | `supabase/schema.sql` has no token or message column |
+| Only approved records are saved | `src/gmail/apply.ts` writes 7 named fields, no subject, body, sender or message id |
+
+So the honest answer on the form is that no third-party server can reach Gmail
+data, and the assessment condition is not met. **Google's Trust and Safety team
+makes that call, not us** - the help centre states flatly that restricted scopes
+undergo an annual assessment and does not print the exemption. Submit the true
+description and let them decide.
+
+Assessments are graded AL1/AL2 by risk, are paid, and run to months. If Google
+does route this app into one, that is the moment to weigh it against what the
+scan is worth, not before.
+
+If the architecture ever changes - a server-side scan, tokens in the database,
+a background job touching mail - the exemption argument dies and the assessment
+becomes unavoidable. That is a product decision with a price tag, not a
+refactor.
+
+---
+
+## What this unblocks, and what it does not
+
+Verification lifts the 100-user cap on the Gmail scan. That is all it does.
+
+It does not gate sign-in, and it does not gate the paid product: the savings
+audit is what SubOrganizer sells, and it works on manually added subscriptions
+with no Gmail involvement at all. So the cap is survivable - but it is a hard
+wall at user 101, and it should be cleared before the scan is marketed rather
+than after.
