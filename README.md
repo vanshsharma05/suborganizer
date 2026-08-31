@@ -157,6 +157,12 @@ Details in [docs/gmail-setup.md](docs/gmail-setup.md).
 ## Docs
 
 - [docs/gmail-setup.md](docs/gmail-setup.md) — Google OAuth clients, scopes, test users
-- [docs/android-launch.md](docs/android-launch.md) — build and release notes
-- [docs/play-store-listing.md](docs/play-store-listing.md) — store copy, ready to paste
+- [docs/google-verification.md](docs/google-verification.md) — restricted-scope verification for `gmail.readonly`
+- [docs/play-store-listing.md](docs/play-store-listing.md) — Play copy, ready to paste
+- [docs/app-store-listing.md](docs/app-store-listing.md) — App Store copy, ready to paste
 - [docs/privacy-policy.md](docs/privacy-policy.md) — source for the published policy
+
+`docs/index.html`, `docs/privacy.html` and `docs/delete-account.html` are not
+notes. GitHub Pages serves them as suborganizer.com, both store listings link to
+them, and the app's Profile screen opens `privacy.html` directly. Deleting them
+breaks a store requirement, not a document.
