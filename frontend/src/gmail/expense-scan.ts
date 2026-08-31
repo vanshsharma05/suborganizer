@@ -115,11 +115,22 @@ export async function scanExpenses(
         snippet: h.snippet,
         date: h.internalDate,
       });
-      // A message id is unique per mailbox, not across them, so the same alert
-      // forwarded between two inboxes would otherwise land twice.
-      const key = `${found?.merchant}|${found?.amount}|${found?.spentOn}`;
-      if (found && !seen.has(key)) {
-        seen.add(key);
+      /*
+       * Deduped on the message id and nothing else.
+       *
+       * This used to key on merchant + amount + date, to catch the same alert
+       * appearing in two connected inboxes. That collapsed two genuine
+       * purchases into one whenever they matched - two coffees on the same day
+       * at the same price is an ordinary Tuesday, and one of them would have
+       * vanished. Under-counting spending is the exact failure an expense
+       * tracker exists to prevent.
+       *
+       * The case it was guarding against needs someone to forward bank mail
+       * between their own mailboxes, which is rare, and costs one duplicate
+       * row the user can delete.
+       */
+      if (found && !seen.has(found.messageId)) {
+        seen.add(found.messageId);
         candidates.push(found);
       }
     }

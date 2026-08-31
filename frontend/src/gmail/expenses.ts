@@ -166,14 +166,16 @@ const KNOWN: [RegExp, string, string][] = [
   [/\bikea\b/i, 'IKEA', 'Shopping'],
 
   [/\buber\b/i, 'Uber', 'Transport'],
-  [/\bola\b/i, 'Ola', 'Transport'],
   [/\brapido\b/i, 'Rapido', 'Transport'],
   [/\bnamma\s+yatri\b/i, 'Namma Yatri', 'Transport'],
   [/\birctc\b/i, 'IRCTC', 'Travel'],
   [/\bmakemytrip\b/i, 'MakeMyTrip', 'Travel'],
   [/\bgoibibo\b/i, 'Goibibo', 'Travel'],
   [/\bindigo\b|\b6e\b/i, 'IndiGo', 'Travel'],
-  [/\bola\s+electric\b/i, 'Ola Electric', 'Transport'],
+  // Ola Electric first: \bola\b matches 'OLA ELECTRIC' too, and the earlier
+  // entry would win on order and file a scooter payment as a cab ride.
+  [/\bola\s?electric\b/i, 'Ola Electric', 'Transport'],
+  [/\bola\b|\bolacabs\b|\bola\s?money\b/i, 'Ola', 'Transport'],
 
   [/\bindian\s?oil\b|\biocl\b/i, 'Indian Oil', 'Fuel'],
   [/\bbharat\s+petroleum\b|\bbpcl\b/i, 'Bharat Petroleum', 'Fuel'],
@@ -219,10 +221,25 @@ function tidy(raw: string): string {
  * A prefix match catches those without matching a brand buried mid-word, which
  * is the case that would produce nonsense.
  */
+const MIN_PREFIX = 4;
+
 function matchKnown(merchant: string): { merchant: string; category: string } | null {
   const low = merchant.toLowerCase();
   for (const [re, name, category] of KNOWN) {
-    if (re.test(merchant) || low.startsWith(name.toLowerCase().replace(/[^a-z0-9]/g, ''))) {
+    if (re.test(merchant)) return { merchant: name, category };
+
+    /*
+     * The prefix fallback needs a length floor, and four is where it stops
+     * doing damage. Without one, 'Vi' matched Vistara and Vijay Sales - an
+     * airline and an electronics chain, both filed as a phone bill. A wrong
+     * label is worse than a missing one: 'Other' is honest, 'Vi' is a fact the
+     * app made up about someone's money.
+     *
+     * Brands shorter than this still match through their own regex, which is
+     * word-bounded and cannot run into a neighbouring word.
+     */
+    const prefix = name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (prefix.length >= MIN_PREFIX && low.startsWith(prefix)) {
       return { merchant: name, category };
     }
   }

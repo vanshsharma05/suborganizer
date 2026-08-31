@@ -79,6 +79,19 @@ type ExpenseRow = {
   created_at: string;
 };
 
+
+/** A monthly cap. Category '*' is the whole month. */
+type BudgetTableRow = {
+  id: string;
+  user_id: string;
+  category: string;
+  amount: number;
+  currency: string;
+  includes_subscriptions: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -135,6 +148,21 @@ export type Database = {
         };
         Row: ExpenseRow;
         Update: Partial<Omit<ExpenseRow, 'id' | 'user_id'>>;
+        Relationships: [];
+      };
+      budgets: {
+        Insert: {
+          id?: string;
+          user_id: string;
+          category?: string;
+          amount: number;
+          currency?: string;
+          includes_subscriptions?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Row: BudgetTableRow;
+        Update: Partial<Omit<BudgetTableRow, 'id' | 'user_id'>>;
         Relationships: [];
       };
       // Rows are written only by the trigger in schema.sql, so there is no

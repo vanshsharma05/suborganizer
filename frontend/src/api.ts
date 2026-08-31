@@ -560,3 +560,63 @@ export async function importExpenses(drafts: ExpenseDraft[]): Promise<number> {
   if (error) throw new Error(describeError(error, 'Could not import those expenses.'));
   return data?.length ?? 0;
 }
+
+// ------------------------------------------------------------------ budgets --
+
+/**
+ * Monthly caps. See supabase/migrations/20260831_budgets.sql for why the
+ * overall cap lives in the same table under the category '*'.
+ */
+export type BudgetRow = {
+  id: string;
+  user_id: string;
+  category: string;
+  amount: number;
+  currency: string;
+  includes_subscriptions: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listBudgets(): Promise<BudgetRow[]> {
+  const { data, error } = await supabase.from('budgets').select('*');
+  if (error) throw new Error(describeError(error, 'Could not load your budgets.'));
+  return (data ?? []).map((r) => ({ ...r, amount: Number(r.amount) })) as BudgetRow[];
+}
+
+/**
+ * Set or replace one cap.
+ *
+ * Upsert on (user_id, category) rather than insert-or-update in two steps: a
+ * budget is a single value per category by definition, and doing it in one
+ * statement means two taps in quick succession cannot leave two rows behind.
+ */
+export async function setBudget(input: {
+  category: string;
+  amount: number;
+  currency: string;
+  includes_subscriptions?: boolean;
+}): Promise<BudgetRow> {
+  const user_id = await currentUserId();
+  const { data, error } = await supabase
+    .from('budgets')
+    .upsert(
+      {
+        user_id,
+        category: input.category,
+        amount: input.amount,
+        currency: input.currency,
+        includes_subscriptions: input.includes_subscriptions ?? false,
+      },
+      { onConflict: 'user_id,category' },
+    )
+    .select()
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that budget.'));
+  return { ...data, amount: Number(data.amount) } as BudgetRow;
+}
+
+export async function deleteBudget(category: string): Promise<void> {
+  const { error } = await supabase.from('budgets').delete().eq('category', category);
+  if (error) throw new Error(describeError(error, 'Could not remove that budget.'));
+}

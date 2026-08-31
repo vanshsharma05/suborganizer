@@ -127,6 +127,33 @@ describe('the credit/debit ambiguity in UPI wording', () => {
   });
 });
 
+describe('brand matching must not invent a label', () => {
+  // 'Vi' is two letters, and a prefix match on it filed Vistara and Vijay
+  // Sales as a phone bill. A wrong label is worse than 'Other': one is a fact
+  // the app made up about someone's money, the other is an honest gap.
+  it('does not let a short brand swallow an unrelated merchant', () => {
+    expect(readMerchant('spent at VISTARA on 12-08-26')?.merchant).not.toBe('Vi');
+    expect(readMerchant('spent at VIJAY SALES on 12-08-26')?.merchant).not.toBe('Vi');
+    expect(readMerchant('spent at KFCORP SOLUTIONS on 12-08-26')?.merchant).not.toBe('KFC');
+  });
+
+  it('still matches a short brand when it stands as its own word', () => {
+    expect(readMerchant('spent at KFC on 12-08-26')?.merchant).toBe('KFC');
+    expect(readMerchant('spent at VODAFONE on 12-08-26')?.merchant).toBe('Vi');
+  });
+
+  it('still runs a long brand into a UPI handle', () => {
+    expect(readMerchant('to VPA zeptomarketplace@ybl on 12-08-26')?.merchant).toBe('Zepto');
+    expect(readMerchant('spent at AMAZONBASICS on 12-08-26')?.merchant).toBe('Amazon');
+  });
+
+  // ola matches 'OLA ELECTRIC' too, so order decides which wins.
+  it('does not file a scooter payment as a cab ride', () => {
+    expect(readMerchant('spent at OLA ELECTRIC on 12-08-26')?.merchant).toBe('Ola Electric');
+    expect(readMerchant('spent at OLACABS on 12-08-26')?.merchant).toBe('Ola');
+  });
+});
+
 describe('readMerchant', () => {
   it('does not mistake a timestamp for a shop', () => {
     expect(readMerchant('transaction of INR 100 on Aug 12, 2026 at 14:22:11')).toBeNull();
