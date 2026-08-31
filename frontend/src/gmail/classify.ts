@@ -413,6 +413,19 @@ const IGNORED_DOMAINS = [
   'quora.com', 'pinterest.com', 'reddit.com', 'whatsapp.com',
   'irctc.co.in', 'makemytrip.com', 'goibibo.com', 'booking.com', 'airbnb.com',
   'uber.com', 'olacabs.com', 'rapido.bike', 'zomato.com', 'swiggy.in',
+  // Insurers. A premium is a recurring payment and not a subscription: it is
+  // usually annual, often larger than every real subscription combined, and
+  // folding one into a monthly total makes the headline number nonsense. Life
+  // and health cover is also not something anyone forgets they are paying for,
+  // which is the whole job here.
+  'licindia.in', 'licindia.com', 'hdfclife.com', 'iciciprulife.com',
+  'icicilombard.com', 'sbilife.co.in', 'sbigeneral.in', 'maxlifeinsurance.com',
+  'bajajallianz.com', 'bajajallianzlife.com', 'tataaia.com', 'tataaig.com',
+  'kotaklife.com', 'pnbmetlife.co.in', 'adityabirlacapital.com', 'starhealth.in',
+  'nivabupa.com', 'careinsurance.com', 'godigit.com', 'digit.insurance',
+  'acko.com', 'policybazaar.com', 'futuregenerali.in', 'canarahsbclife.com',
+  'indiafirstlife.com', 'shriramlife.com', 'aegonlife.com',
+  'geico.com', 'progressive.com', 'statefarm.com', 'allstate.com',
 ];
 
 /**
@@ -501,6 +514,21 @@ const BANKING_NOISE: RegExp[] = [
   /\bEMI\b/,
   /\b(?:personal|home|car|auto|education|gold)\s+loan\b/i,
   /\bloan\s+(?:emi|instal?ment|repayment|account)\b/i,
+
+  // Insurance. The domain list above catches the big names; this catches the
+  // hundreds of brokers and regional insurers that will never be listed.
+  //
+  // "Premium" is a plan tier at least as often as it is an insurance payment,
+  // so it only counts next to a word that is insurance and nothing else.
+  // `premium receipt` and `policy document` both had to go: they matched
+  // "Spotify Premium receipt" and the "privacy policy" line in a footer.
+  /\binsurance\s+(?:premium|policy|renewal|cover)\b/i,
+  /\bpremium\s+(?:due|payable)\b/i,
+  /\bpolicy\s+(?:number|no\.?|renewal|lapse|maturity)\b/i,
+  /\b(?:life|health|term|motor|vehicle|travel|medical)\s+insurance\b/i,
+  /\bsum\s+assured\b/i,
+  /\bULIP\b/,
+  /\bLIC\b/,
 
   // Transfer rails and loyalty, written uppercase in bank mail
   /\b(?:NEFT|IMPS|RTGS|NACH)\b/,

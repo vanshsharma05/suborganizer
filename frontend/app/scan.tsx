@@ -67,6 +67,18 @@ const CONFIDENCE_STYLE = {
 export default function ScanScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+
+  /*
+   * `router.back()` is a no-op when there is nothing to go back to, which is
+   * exactly the case when this screen was opened cold - a notification tap, a
+   * deep link, a process restart while the scan was on screen. The chevron and
+   * the "Done" button then both do nothing, and the only way out is to kill the
+   * app. Fall back to the tab this screen belongs under.
+   */
+  const goBack = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)/dashboard');
+  }, [router]);
   const { subs, refreshSubs } = useAuth();
 
   const unavailable = useMemo(() => gmailUnavailableReason(), []);
@@ -306,7 +318,7 @@ export default function ScanScreen() {
         );
       } else {
         Alert.alert('Gmail scan', parts.join(' · ') || 'Nothing to apply', [
-          { text: 'Done', onPress: () => router.back() },
+          { text: 'Done', onPress: goBack },
         ]);
       }
     } finally {
@@ -326,7 +338,7 @@ export default function ScanScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: theme.color.surface }}>
       <View style={[s.header, { paddingTop: insets.top + 12 }]}>
-        <Pressable onPress={() => router.back()} style={s.backBtn} testID="scan-back">
+        <Pressable onPress={goBack} style={s.backBtn} testID="scan-back">
           <Ionicons name="chevron-back" size={22} color={theme.color.ink} />
         </Pressable>
         <View style={{ flex: 1 }}>

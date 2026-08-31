@@ -58,8 +58,8 @@ export function buildStory(input: StoryInput): Slide[] {
         id: 'scan',
         title: 'Let us find what you pay for',
         caption:
-          'Most people underestimate their subscriptions by about a third. ' +
-          'Scan your Gmail and we will show you the real number.',
+          'Subscriptions are easy to lose track of - they renew quietly and the ' +
+          'receipts sit in your inbox. Scan your Gmail and see what you are paying.',
       },
     ];
   }

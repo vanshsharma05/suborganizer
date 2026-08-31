@@ -11,7 +11,7 @@ import { GmailAuthError } from './auth';
 const BASE = 'https://gmail.googleapis.com/gmail/v1/users/me';
 
 /** Gmail allows ~50 messages.get per second per user; 8 in flight stays clear. */
-const CONCURRENCY = 8;
+const CONCURRENCY = 12;
 
 /**
  * Per-request ceiling. A scan makes hundreds of these, and one socket that

@@ -59,6 +59,55 @@ describe('isBankingNoise — real subscriptions must survive', () => {
   });
 });
 
+describe('insurance is not a subscription', () => {
+  // Reported from a real mailbox: an LIC premium was imported as a
+  // subscription. A premium is recurring, but it is usually annual and often
+  // larger than every real subscription combined, so one of them lands in the
+  // monthly total and the headline figure stops meaning anything.
+  it('drops the big insurers by domain', () => {
+    for (const from of [
+      'noreply@licindia.in',
+      'premium@hdfclife.com',
+      'service@iciciprulife.com',
+      'care@starhealth.in',
+      'hello@acko.com',
+      'noreply@policybazaar.com',
+    ]) {
+      expect(isIgnoredSender(parseSender(from), false)).toBe(true);
+    }
+  });
+
+  // The domain list will never be complete - there are hundreds of regional
+  // insurers and brokers - so the wording has to carry the ones it misses.
+  it('drops insurers that will never be on any list, by wording', () => {
+    for (const text of [
+      'Your policy renewal is due - Term Insurance premium Rs 18,450',
+      'Premium receipt for policy number 4419203 | Sum Assured Rs 25,00,000',
+      'LIC of India - premium due reminder',
+      'Health insurance policy renewal notice',
+    ]) {
+      expect(isBankingNoise(text)).toBe(true);
+    }
+  });
+
+  // The words are common enough that a careless pattern would eat real
+  // receipts. "Premium" on its own is a plan tier, not an insurance premium.
+  it('does not eat subscriptions that use the same words', () => {
+    for (const text of [
+      'Your Spotify Premium subscription renews on 12 September',
+      'YouTube Premium - payment receipt Rs 149',
+      'Welcome to LinkedIn Premium',
+      'Your Netflix Premium plan has been renewed',
+      'Spotify Premium receipt for August',
+      'Your Premium reminder: renews tomorrow',
+      'Payment receipt. See our privacy policy document for details.',
+      'Apple Music - your premium notice',
+    ]) {
+      expect(isBankingNoise(text)).toBe(false);
+    }
+  });
+});
+
 describe('classify', () => {
   it('reads a cancellation as a cancellation, not a charge', () => {
     // Cancellation mail routinely contains "subscription" and a final amount.

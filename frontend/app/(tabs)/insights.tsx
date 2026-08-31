@@ -95,14 +95,12 @@ export default function SavingsScreen() {
 
 
   /*
-   * Re-read on focus, because the tabs are frozen while anything is pushed over
-   * them.
+   * Re-read whenever this tab becomes visible.
    *
-   * `enableFreeze` suspends an off-screen screen's subtree, and a suspended
-   * subtree does not apply context updates. Adding a subscription refreshes the
-   * list and then navigates back — but the refresh landed while this screen was
-   * frozen, so the totals came back showing what they showed before. It looked
-   * like the save had not worked.
+   * The freeze that made this necessary is gone (see app/_layout.tsx), so the
+   * context alone would now keep the screen honest. This stays because it also
+   * covers what the context cannot: a change made on another device, or a row
+   * written by the scan while this app was backgrounded.
    *
    * One indexed query when a tab becomes visible, which is cheap next to being
    * wrong about someone's money.

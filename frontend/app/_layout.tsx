@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { LogBox, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { enableFreeze } from 'react-native-screens';
 import { StatusBar } from 'expo-status-bar';
 
 import { AuthProvider, useAuth } from '@/src/auth-context';
@@ -14,15 +13,23 @@ import { theme } from '@/src/theme';
 
 LogBox.ignoreAllLogs(true);
 
-/**
- * Stop rendering screens that are off-screen.
+/*
+ * Screen freezing is deliberately OFF.
  *
- * All three tabs stay mounted for the life of the session, so without this every
- * context change — a refreshed subscription list, the exchange rate landing —
- * re-rendered Subs and Savings while the user was looking at Home, and their
- * animated children with them. Freezing means only the visible screen does work.
+ * `enableFreeze(true)` used to be here, to stop off-screen tabs re-rendering on
+ * every context change. It cost more than it saved: a frozen subtree does not
+ * apply context updates, so a subscription added, deleted or scanned in refreshed
+ * the list while Home was frozen, and Home came back showing the old total. The
+ * money was wrong on screen until the app was killed and reopened.
+ *
+ * Two separate repairs were tried on top of it - awaiting refreshSubs() before
+ * navigating back, and a useFocusEffect re-read on every tab - and the totals
+ * still came back stale, because both write into a context the frozen screen is
+ * not listening to. The bug was never in the refresh; it was in the freeze.
+ *
+ * Three tabs and a handful of pushed screens do not need this optimisation. Do
+ * not reintroduce it to fix a render count.
  */
-enableFreeze(true);
 
 // Held open only until this component mounts, so the native splash hands over
 // to AnimatedSplash — which is pixel-matched to it — with no flash of blank
