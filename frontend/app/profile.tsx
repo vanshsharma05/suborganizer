@@ -19,8 +19,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import { theme } from '@/src/theme';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { useAuth } from '@/src/auth-context';
-import { deleteAccount, updatePrimaryCurrency } from '@/src/api';
+import { listExpenses , deleteAccount, updatePrimaryCurrency } from '@/src/api';
+import { exportFilename, toCSV, type ExportRow } from '@/src/export-data';
+
 import { CURRENCIES, symbolFor } from '@/src/currency';
 import { resetStory } from '@/src/story-storage';
 import { usePurchases } from '@/src/purchases';
@@ -306,6 +310,82 @@ export default function ProfileScreen() {
     },
   ];
 
+  const [exporting, setExporting] = useState(false);
+
+  /*
+   * Everything the account holds, as a CSV the user can open anywhere.
+   *
+   * People will not put a year of their spending into an app they cannot get it
+   * out of, and they are right not to. This is not a power-user feature; it is
+   * what makes the rest of the app safe to commit to.
+   *
+   * Written to the cache directory rather than documents: it is a copy, the
+   * share sheet is what matters, and the OS is free to reclaim it afterwards.
+   */
+  const exportEverything = async (): Promise<void> => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      // Two years back. Far enough to be "everything" for anyone who has used
+      // the app, bounded so a huge ledger cannot hang the share sheet.
+      const now = new Date();
+      const from = `${now.getFullYear() - 2}-01-01`;
+      const to = `${now.getFullYear()}-12-31`;
+      const spending = await listExpenses(from, to).catch(() => []);
+
+      const rows: ExportRow[] = [
+        ...subs.map((x) => ({
+          kind: 'subscription' as const,
+          name: x.name,
+          amount: x.amount,
+          currency: x.currency ?? 'INR',
+          category: x.category,
+          date: x.next_renewal,
+          paymentMethod: x.payment_method ?? null,
+          status: x.status,
+          cycle: x.billing_cycle,
+        })),
+        ...spending.map((x) => ({
+          kind: 'expense' as const,
+          name: x.merchant,
+          amount: x.amount,
+          currency: x.currency,
+          category: x.category,
+          date: x.spent_on,
+          paymentMethod: x.payment_method,
+          status: null,
+          cycle: null,
+        })),
+      ];
+
+      if (rows.length === 0) {
+        Alert.alert('Nothing to export', 'Add a subscription or an expense first.');
+        return;
+      }
+
+      // expo-file-system 19 replaced writeAsStringAsync/cacheDirectory with the
+      // File/Paths objects; the old names typecheck as `any` on some setups and
+      // then fail at runtime, so this uses the current API deliberately.
+      const file = new File(Paths.cache, exportFilename('all'));
+      file.create({ overwrite: true });
+      file.write(toCSV(rows));
+
+      if (!(await Sharing.isAvailableAsync())) {
+        Alert.alert('Export saved', `Written to ${file.uri}`);
+        return;
+      }
+      await Sharing.shareAsync(file.uri, {
+        mimeType: 'text/csv',
+        dialogTitle: 'Export SubOrganizer data',
+        UTI: 'public.comma-separated-values-text',
+      });
+    } catch (e) {
+      Alert.alert('Export failed', e instanceof Error ? e.message : 'Could not build the file.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const data: Row[] = [
     {
       icon: 'mail-outline',
@@ -318,6 +398,14 @@ export default function ProfileScreen() {
         : `${mailboxes.length} inboxes`,
       colour: theme.color.brandSecondary,
       onPress: mailboxes.length > 0 ? confirmDisconnect : () => router.push('/scan'),
+    },
+    {
+      icon: 'download-outline',
+      label: 'Export data',
+      value: exporting ? 'Working...' : 'CSV',
+      colour: theme.color.inkSoft,
+      trailing: 'none',
+      onPress: () => void exportEverything(),
     },
     {
       // Play holds the subscription against the Google account, not the device,

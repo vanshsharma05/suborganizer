@@ -23,9 +23,11 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import {
-  createExpense, deleteExpense, importExpenses, listExpenses,
-  type Expense, type ExpenseDraft,
+  createExpense, deleteExpense, importExpenses, listBudgets, listExpenses, setBudget,
+  type BudgetRow, type Expense, type ExpenseDraft,
 } from '@/src/api';
+import { findAnomalies, type Anomaly, type Charge } from '@/src/anomalies';
+import { budgetHeadline, budgetStatus, daysInMonth, OVERALL } from '@/src/budgets';
 import { useAuth } from '@/src/auth-context';
 import { convertToPrimary, fmtMoney, symbolFor, useExchangeRate } from '@/src/currency';
 import { scanExpenses } from '@/src/gmail/expense-scan';
@@ -67,18 +69,36 @@ export default function Expenses() {
   const [refreshing, setRefreshing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [adding, setAdding] = useState(false);
+  const [budgets, setBudgets] = useState<BudgetRow[]>([]);
+  const [settingBudget, setSettingBudget] = useState(false);
+  /* The three months before this one, for anomalies. Nothing is called unusual
+   * off a single month of history - see anomalies.ts. */
+  const [history, setHistory] = useState<Expense[]>([]);
 
   const bounds = useMemo(() => monthBounds(month), [month]);
 
   const load = useCallback(async () => {
     try {
-      setRows(await listExpenses(bounds.from, bounds.to));
+      const priorStart = format(
+        new Date(month.getFullYear(), month.getMonth() - 3, 1), 'yyyy-MM-dd',
+      );
+      const dayBefore = format(
+        new Date(month.getFullYear(), month.getMonth(), 0), 'yyyy-MM-dd',
+      );
+      const [current, past, caps] = await Promise.all([
+        listExpenses(bounds.from, bounds.to),
+        listExpenses(priorStart, dayBefore),
+        listBudgets().catch(() => [] as BudgetRow[]),
+      ]);
+      setRows(current);
+      setHistory(past);
+      setBudgets(caps);
     } catch (e) {
       Alert.alert('Expenses', e instanceof Error ? e.message : 'Could not load your expenses.');
     } finally {
       setLoading(false);
     }
-  }, [bounds.from, bounds.to]);
+  }, [bounds.from, bounds.to, month]);
 
   useFocusEffect(useCallback(() => { void load(); }, [load]));
 
@@ -103,15 +123,43 @@ export default function Expenses() {
     return Object.entries(acc).sort((a, b) => (a[0] < b[0] ? 1 : -1));
   }, [rows]);
 
-  const shiftMonth = (by: number): void => {
-    setLoading(true);
-    setMonth((m) => new Date(m.getFullYear(), m.getMonth() + by, 1));
-  };
-
   const isThisMonth = useMemo(() => {
     const now = new Date();
     return month.getFullYear() === now.getFullYear() && month.getMonth() === now.getMonth();
   }, [month]);
+
+  const overall = useMemo(
+    () => budgets.find((b) => b.category === OVERALL) ?? null,
+    [budgets],
+  );
+
+  const status = useMemo(() => {
+    if (!overall) return null;
+    const now = new Date();
+    // Looking at a past month, the whole month has happened: judge it against
+    // its own last day rather than today, or every old month reads as "on
+    // track to overspend" forever.
+    const dayOfMonth = isThisMonth ? now.getDate() : daysInMonth(month);
+    return budgetStatus(
+      { category: OVERALL, amount: overall.amount, currency: overall.currency,
+        includes_subscriptions: overall.includes_subscriptions },
+      total,
+      dayOfMonth,
+      daysInMonth(month),
+    );
+  }, [overall, total, month, isThisMonth]);
+
+  const anomalies: Anomaly[] = useMemo(() => {
+    const toCharge = (r: Expense): Charge => ({
+      merchant: r.merchant, category: r.category, amount: r.amount, on: r.spent_on,
+    });
+    return findAnomalies(rows.map(toCharge), history.map(toCharge)).slice(0, 3);
+  }, [rows, history]);
+
+  const shiftMonth = (by: number): void => {
+    setLoading(true);
+    setMonth((m) => new Date(m.getFullYear(), m.getMonth() + by, 1));
+  };
 
   const runImport = async (): Promise<void> => {
     if (importing) return;
@@ -225,6 +273,84 @@ export default function Expenses() {
           </Pressable>
         </View>
 
+        {status ? (
+          <Card style={{ marginBottom: 12 }} onPress={() => setSettingBudget(true)}>
+            <View style={s.budgetTop}>
+              <Text style={s.totalCaption}>Budget</Text>
+              <Text style={s.budgetCap}>{fmtMoney(status.cap, primary)}</Text>
+            </View>
+            <View style={s.budgetTrack}>
+              <View
+                style={[
+                  s.budgetFill,
+                  {
+                    width: `${Math.min(100, status.ratio * 100)}%`,
+                    backgroundColor:
+                      status.state === 'over' ? '#D4557E'
+                        : status.state === 'close' ? '#C4913B' : '#4CA46A',
+                  },
+                ]}
+              />
+              {/* Where the month is heading, marked on the bar. A number that
+                  has not happened yet must not look like one that has, so it is
+                  a tick rather than more fill. */}
+              {status.onTrackToOverspend && (
+                <View
+                  style={[
+                    s.paceTick,
+                    { left: `${Math.min(99, (status.cap / status.projected) * 100)}%` },
+                  ]}
+                />
+              )}
+            </View>
+            <Text
+              style={[
+                s.budgetLine,
+                status.state === 'over' && { color: '#D4557E' },
+                status.onTrackToOverspend && { color: '#C4913B' },
+              ]}
+            >
+              {budgetHeadline(status, (n) => fmtMoney(n, primary))}
+            </Text>
+            {isThisMonth && status.state !== 'over' && (
+              <Text style={s.budgetSub}>
+                {fmtMoney(status.dailyAllowance, primary)} a day for the rest of the month
+              </Text>
+            )}
+          </Card>
+        ) : (
+          <Card style={{ marginBottom: 12 }} onPress={() => setSettingBudget(true)}>
+            <View style={s.budgetTop}>
+              <Text style={s.budgetLine}>Set a monthly budget</Text>
+              <Ionicons name="chevron-forward" size={16} color={theme.color.inkSoft} />
+            </View>
+            <Text style={s.budgetSub}>
+              A total on its own is neither good nor bad. A budget is what makes it mean something.
+            </Text>
+          </Card>
+        )}
+
+        {anomalies.length > 0 && (
+          <View style={{ marginBottom: 12 }}>
+            {anomalies.map((a, i) => (
+              <View key={i} style={s.alert}>
+                <Ionicons
+                  name={a.kind === 'new-merchant' ? 'help-circle-outline' : 'trending-up-outline'}
+                  size={16}
+                  color="#C4913B"
+                />
+                <Text style={s.alertText}>
+                  {a.kind === 'category-spike'
+                    ? `${a.category} is ${a.multiple.toFixed(1)}x its usual, ${fmtMoney(a.thisMonth, primary)} against ${fmtMoney(a.usual, primary)}`
+                    : a.kind === 'new-merchant'
+                      ? `First charge from ${a.merchant}, ${fmtMoney(a.amount, primary)}`
+                      : `${a.merchant} charged ${fmtMoney(a.amount, primary)}, usually ${fmtMoney(a.usual, primary)}`}
+                </Text>
+              </View>
+            ))}
+          </View>
+        )}
+
         <Card style={{ marginBottom: 16 }}>
           <Text style={s.totalCaption}>Spent this month</Text>
           <Text style={s.total}>{fmtMoney(total, primary)}</Text>
@@ -315,6 +441,14 @@ export default function Expenses() {
         />
       </View>
 
+      <SetBudget
+        visible={settingBudget}
+        primary={primary}
+        current={overall}
+        onClose={() => setSettingBudget(false)}
+        onSaved={async () => { setSettingBudget(false); await load(); }}
+      />
+
       <AddExpense
         visible={adding}
         primary={primary}
@@ -322,6 +456,75 @@ export default function Expenses() {
         onSaved={async () => { setAdding(false); await load(); }}
       />
     </View>
+  );
+}
+
+// ----------------------------------------------------------------- budget --
+
+function SetBudget({
+  visible, primary, current, onClose, onSaved,
+}: {
+  visible: boolean;
+  primary: string;
+  current: BudgetRow | null;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [amount, setAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  // Seed from whatever is already set, each time the sheet opens.
+  React.useEffect(() => {
+    if (visible) {
+      setAmount(current ? String(current.amount) : '');
+      setErr(null);
+    }
+  }, [visible, current]);
+
+  const save = async (): Promise<void> => {
+    const value = parseAmount(amount);
+    if (value === undefined || value <= 0) {
+      setErr('Enter an amount.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await setBudget({ category: OVERALL, amount: value, currency: primary });
+      onSaved();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : 'Could not save that.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" transparent statusBarTranslucent>
+      <Pressable style={s.backdrop} onPress={onClose} />
+      <View style={[s.sheet, { paddingBottom: insets.bottom + 20 }]}>
+        <View style={s.grabber} />
+        <Text style={s.sheetTitle}>Monthly budget</Text>
+        <Text style={s.sheetBody}>
+          What you want to keep one-off spending under each month. Subscriptions are counted
+          separately, so a food budget is not eaten by Netflix.
+        </Text>
+
+        <Field
+          label="Amount"
+          value={amount}
+          onChangeText={setAmount}
+          placeholder="20000"
+          keyboardType="decimal-pad"
+          prefix={symbolFor(primary)}
+          testID="budget-amount"
+          error={err ?? undefined}
+        />
+
+        <Button label="Save budget" onPress={save} loading={busy} full style={{ marginTop: 16 }} />
+      </View>
+    </Modal>
   );
 }
 
@@ -423,6 +626,29 @@ const s = StyleSheet.create({
   monthLabel: { fontSize: 15, fontWeight: '600', color: theme.color.ink },
 
   totalCaption: { fontSize: 12, color: theme.color.inkSoft },
+
+  budgetTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  budgetCap: { fontSize: 13, fontWeight: '700', color: theme.color.ink },
+  budgetTrack: {
+    height: 8, borderRadius: 4, marginTop: 8, marginBottom: 8, position: 'relative',
+    backgroundColor: theme.color.surfaceTertiary, overflow: 'hidden',
+  },
+  budgetFill: { height: 8, borderRadius: 4 },
+  paceTick: {
+    position: 'absolute', top: 0, bottom: 0, width: 2,
+    backgroundColor: theme.color.ink, opacity: 0.35,
+  },
+  budgetLine: { fontSize: 13.5, fontWeight: '600', color: theme.color.ink },
+  budgetSub: { fontSize: 11.5, color: theme.color.inkSoft, marginTop: 3, lineHeight: 16 },
+
+  alert: {
+    flexDirection: 'row', alignItems: 'flex-start', gap: 8,
+    backgroundColor: 'rgba(196,145,59,0.10)', borderRadius: 12,
+    paddingVertical: 10, paddingHorizontal: 12, marginBottom: 6,
+  },
+  alertText: { flex: 1, fontSize: 12, color: theme.color.ink, lineHeight: 17 },
+
+  sheetBody: { fontSize: 12.5, color: theme.color.inkSoft, lineHeight: 18, marginBottom: 14 },
   total: { fontSize: 34, fontWeight: '800', color: theme.color.ink, marginTop: 2 },
   totalMeta: { fontSize: 12, color: theme.color.inkSoft, marginTop: 2 },
 

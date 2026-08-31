@@ -28,6 +28,9 @@ import { differenceInCalendarDays, parseISO } from 'date-fns';
 
 import { theme, CATEGORY_COLORS } from '@/src/theme';
 import { useAuth } from '@/src/auth-context';
+import { listBudgets, listExpenses , dismissPriceChange } from '@/src/api';
+import { OVERALL } from '@/src/budgets';
+import { committedThisMonth, forecastMonth } from '@/src/forecast';
 import {
   Badge, BrandAvatar, Card, EmptyState, SectionHeader,
 } from '@/src/ui';
@@ -35,7 +38,7 @@ import { CountUp, Meter, Press, Reveal, Skeleton, useCollapsingHeader } from '@/
 import { fmtMoney, convertToPrimary, symbolFor, useExchangeRate } from '@/src/currency';
 import { monthlyCostOf, currentRenewal } from '@/src/cycles';
 import { toISODate } from '@/src/dates';
-import { dismissPriceChange } from '@/src/api';
+
 import { activeTrials, splitByTrial, trialDaysLeft, trialLabel } from '@/src/trials';
 import { findPriceRises } from '@/src/price-watch';
 import { RemindersSection } from '@/src/reminders';
@@ -204,6 +207,55 @@ export default function Dashboard() {
   const primary = (user?.primary_currency || 'INR').toUpperCase();
   // In the deps below so totals recompute when the live USD rate arrives.
   const rate = useExchangeRate();
+
+  /*
+   * Enough of the ledger to answer "what is safe to spend".
+   *
+   * Deliberately its own small read rather than something hoisted into the auth
+   * context: the dashboard is the only screen that needs the pair, and putting
+   * spending into a context every screen subscribes to would re-render all of
+   * them whenever a single expense changed.
+   */
+  const [monthSpend, setMonthSpend] = useState<number | null>(null);
+  const [cap, setCap] = useState<number | null>(null);
+
+  const loadLedger = useCallback(async () => {
+    const now = new Date();
+    const iso = (d: Date): string =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    try {
+      const [rows, caps] = await Promise.all([
+        listExpenses(
+          iso(new Date(now.getFullYear(), now.getMonth(), 1)),
+          iso(new Date(now.getFullYear(), now.getMonth() + 1, 0)),
+        ),
+        listBudgets().catch(() => []),
+      ]);
+      setMonthSpend(
+        rows.reduce((sum, r) => sum + convertToPrimary(r.amount, r.currency, primary, rate), 0),
+      );
+      const overall = caps.find((b) => b.category === OVERALL);
+      setCap(overall ? overall.amount : null);
+    } catch {
+      // The card simply does not appear. It is an extra, not the screen.
+    }
+  }, [primary, rate]);
+
+  useFocusEffect(useCallback(() => { void loadLedger(); }, [loadLedger]));
+
+  const forecast = useMemo(() => {
+    if (monthSpend === null) return null;
+    const today = new Date();
+    return forecastMonth({
+      spent: monthSpend,
+      committed: committedThisMonth(
+        subs, today, (a, from) => convertToPrimary(a, from, primary, rate),
+      ),
+      today,
+      cap,
+    });
+  }, [monthSpend, cap, subs, primary, rate]);
+
 
   // A trial costs nothing today. Counting it would overstate what actually
   // leaves the account, so it is held out of the total and surfaced separately
@@ -641,22 +693,54 @@ export default function Dashboard() {
           </Press>
         </Reveal>
 
-        <Press
-          onPress={() => router.push('/expenses')}
-          style={{ marginTop: 10 }}
-          testID="dashboard-expenses"
-        >
-          <View style={s.ledger}>
-            <View style={s.ledgerIcon}>
-              <Ionicons name="receipt-outline" size={20} color={theme.color.ink} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={s.ledgerTitle}>Expenses</Text>
-              <Text style={s.ledgerSub}>Card spending, not just subscriptions</Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color={theme.color.inkSoft} />
+        {forecast && (forecast.safeToSpend !== null || forecast.committed > 0) && (
+          <View style={s.forecast}>
+            {forecast.safeToSpend !== null ? (
+              <>
+                <Text style={s.forecastCaption}>Safe to spend</Text>
+                <Text style={s.forecastValue}>{fmtMoney(forecast.safeToSpend, primary)}</Text>
+                <Text style={s.forecastSub}>
+                  {fmtMoney(forecast.safePerDay ?? 0, primary)} a day for the{' '}
+                  {forecast.daysLeft + 1} days left
+                  {forecast.committed > 0
+                    ? `, after ${fmtMoney(forecast.committed, primary)} of subscriptions still to renew`
+                    : ''}
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={s.forecastCaption}>Still to renew this month</Text>
+                <Text style={s.forecastValue}>{fmtMoney(forecast.committed, primary)}</Text>
+                <Text style={s.forecastSub}>
+                  {forecast.committedCharges.length} subscription
+                  {forecast.committedCharges.length === 1 ? '' : 's'} will charge before the month
+                  is out
+                </Text>
+              </>
+            )}
           </View>
-        </Press>
+        )}
+
+        <View style={s.linkRow}>
+          <Press
+            onPress={() => router.push('/expenses')}
+            style={{ flex: 1 }}
+            testID="dashboard-expenses"
+          >
+            <View style={s.linkCard}>
+              <Ionicons name="receipt-outline" size={20} color={theme.color.ink} />
+              <Text style={s.linkTitle}>Expenses</Text>
+              <Text style={s.linkSub}>Where it went</Text>
+            </View>
+          </Press>
+          <Press onPress={() => router.push('/cards')} style={{ flex: 1 }} testID="dashboard-cards">
+            <View style={s.linkCard}>
+              <Ionicons name="card-outline" size={20} color={theme.color.ink} />
+              <Text style={s.linkTitle}>Cards</Text>
+              <Text style={s.linkSub}>What each costs</Text>
+            </View>
+          </Press>
+        </View>
 
         {empty ? (
           <EmptyState
@@ -807,17 +891,29 @@ const s = StyleSheet.create({
   // Both tiles share one elevation. They sit side by side and are equally
   // important, so one casting a heavier shadow than the other just read as
   // a mistake.
-  ledger: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    backgroundColor: theme.color.raised,
-    borderRadius: 16, paddingVertical: 14, paddingHorizontal: 14,
+  /*
+   * The one dark panel on a light screen, and it earns that weight: it is the
+   * only number here about money that has not been spent yet.
+   */
+  forecast: {
+    backgroundColor: theme.color.inverse, borderRadius: 16,
+    paddingVertical: 16, paddingHorizontal: 16, marginTop: 12,
   },
-  ledgerIcon: {
-    width: 38, height: 38, borderRadius: 12, alignItems: 'center',
-    justifyContent: 'center', backgroundColor: theme.color.surfaceSecondary,
+  forecastCaption: { fontSize: 11.5, color: 'rgba(252,250,247,0.62)' },
+  forecastValue: {
+    fontSize: 30, fontWeight: '800', color: theme.color.onInverse, marginVertical: 2,
   },
-  ledgerTitle: { fontSize: 14, fontWeight: '700', color: theme.color.ink },
-  ledgerSub: { fontSize: 11.5, color: theme.color.inkSoft, marginTop: 1 },
+  forecastSub: {
+    fontSize: 11.5, color: 'rgba(252,250,247,0.62)', lineHeight: 16, marginTop: 2,
+  },
+
+  linkRow: { flexDirection: 'row', gap: 10, marginTop: 10 },
+  linkCard: {
+    backgroundColor: theme.color.raised, borderRadius: 16,
+    paddingVertical: 14, paddingHorizontal: 14, gap: 3,
+  },
+  linkTitle: { fontSize: 14, fontWeight: '700', color: theme.color.ink, marginTop: 4 },
+  linkSub: { fontSize: 11.5, color: theme.color.inkSoft },
   tool: {
     borderRadius: theme.radius.lg, padding: 16, gap: 2, minHeight: 108,
     justifyContent: 'flex-end', ...theme.shadow.md,
