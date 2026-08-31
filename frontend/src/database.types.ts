@@ -58,6 +58,27 @@ type PriceChangeRow = {
   changed_at: string;
 };
 
+
+export type ExpenseSource = 'manual' | 'gmail';
+
+/** One-off spending. See supabase/migrations/20260831_expenses.sql. */
+type ExpenseRow = {
+  id: string;
+  user_id: string;
+  merchant: string;
+  amount: number;
+  currency: string;
+  spent_on: string;
+  category: string;
+  payment_method: string | null;
+  source: ExpenseSource;
+  /** The Gmail message this came from; null for anything typed by hand. */
+  message_id: string | null;
+  subscription_id: string | null;
+  notes: string | null;
+  created_at: string;
+};
+
 export type Database = {
   public: {
     Tables: {
@@ -93,6 +114,27 @@ export type Database = {
         };
         Row: SubscriptionRow;
         Update: Partial<Omit<SubscriptionRow, 'id' | 'user_id'>>;
+        Relationships: [];
+      };
+      expenses: {
+        // Same rule as subscriptions: anything with a DEFAULT is optional.
+        Insert: {
+          id?: string;
+          user_id: string;
+          merchant: string;
+          amount: number;
+          currency?: string;
+          spent_on: string;
+          category?: string;
+          payment_method?: string | null;
+          source?: ExpenseSource;
+          message_id?: string | null;
+          subscription_id?: string | null;
+          notes?: string | null;
+          created_at?: string;
+        };
+        Row: ExpenseRow;
+        Update: Partial<Omit<ExpenseRow, 'id' | 'user_id'>>;
         Relationships: [];
       };
       // Rows are written only by the trigger in schema.sql, so there is no

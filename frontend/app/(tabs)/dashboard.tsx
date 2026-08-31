@@ -641,11 +641,28 @@ export default function Dashboard() {
           </Press>
         </Reveal>
 
+        <Press
+          onPress={() => router.push('/expenses')}
+          style={{ marginTop: 10 }}
+          testID="dashboard-expenses"
+        >
+          <View style={s.ledger}>
+            <View style={s.ledgerIcon}>
+              <Ionicons name="receipt-outline" size={20} color={theme.color.ink} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={s.ledgerTitle}>Expenses</Text>
+              <Text style={s.ledgerSub}>Card spending, not just subscriptions</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={theme.color.inkSoft} />
+          </View>
+        </Press>
+
         {empty ? (
           <EmptyState
             icon="albums-outline"
             title="Nothing tracked yet"
-            body="Use one of the two buttons above — scanning finds what you already pay for, and most people are surprised by about a third of it."
+            body="Use one of the buttons above. Scanning reads your receipts and finds what you already pay for, including the ones you have forgotten."
             testID="dashboard-empty"
           />
         ) : (
@@ -790,6 +807,17 @@ const s = StyleSheet.create({
   // Both tiles share one elevation. They sit side by side and are equally
   // important, so one casting a heavier shadow than the other just read as
   // a mistake.
+  ledger: {
+    flexDirection: 'row', alignItems: 'center', gap: 12,
+    backgroundColor: theme.color.raised,
+    borderRadius: 16, paddingVertical: 14, paddingHorizontal: 14,
+  },
+  ledgerIcon: {
+    width: 38, height: 38, borderRadius: 12, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: theme.color.surfaceSecondary,
+  },
+  ledgerTitle: { fontSize: 14, fontWeight: '700', color: theme.color.ink },
+  ledgerSub: { fontSize: 11.5, color: theme.color.inkSoft, marginTop: 1 },
   tool: {
     borderRadius: theme.radius.lg, padding: 16, gap: 2, minHeight: 108,
     justifyContent: 'flex-end', ...theme.shadow.md,

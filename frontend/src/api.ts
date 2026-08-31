@@ -451,3 +451,112 @@ export function deriveReminders(subs: Subscription[], today: Date = new Date()):
 
   return items.sort((a, b) => a.days_left - b.days_left);
 }
+
+// ------------------------------------------------------------------ expenses --
+
+/**
+ * One-off spending, kept separately from subscriptions.
+ *
+ * See supabase/migrations/20260831_expenses.sql for why this is its own table
+ * rather than a `kind` column: a subscription is a standing fact with a cycle
+ * and a next renewal, an expense is a single dated event with neither, and
+ * every existing query assumes the former.
+ */
+export type Expense = {
+  id: string;
+  user_id: string;
+  merchant: string;
+  amount: number;
+  currency: string;
+  /** ISO yyyy-mm-dd. */
+  spent_on: string;
+  category: string;
+  payment_method: string | null;
+  source: 'manual' | 'gmail';
+  message_id: string | null;
+  subscription_id: string | null;
+  notes: string | null;
+  created_at: string;
+};
+
+/** What a caller supplies. `user_id` is filled in here, `id` by Postgres. */
+export type ExpenseDraft = Omit<Expense, 'id' | 'user_id' | 'created_at'>;
+
+function toExpense(row: Record<string, any>): Expense {
+  return { ...row, amount: Number(row.amount) } as Expense;
+}
+
+/**
+ * Spending between two dates, inclusive, newest first.
+ *
+ * Bounded rather than "all of it" on purpose: an imported mailbox can carry
+ * thousands of rows and the screen only ever shows one month. The index
+ * `expenses_user_date_idx` covers exactly this shape.
+ */
+export async function listExpenses(fromISO: string, toISO: string): Promise<Expense[]> {
+  const { data, error } = await supabase
+    .from('expenses')
+    .select('*')
+    .gte('spent_on', fromISO)
+    .lte('spent_on', toISO)
+    .order('spent_on', { ascending: false });
+  if (error) throw new Error(describeError(error, 'Could not load your expenses.'));
+  return (data ?? []).map(toExpense);
+}
+
+export async function createExpense(input: ExpenseDraft): Promise<Expense> {
+  const user_id = await currentUserId();
+  const { data, error } = await supabase
+    .from('expenses')
+    .insert({ ...input, user_id })
+    .select()
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that expense.'));
+  return toExpense(data);
+}
+
+export async function updateExpense(
+  id: string,
+  patch: Partial<ExpenseDraft>,
+): Promise<Expense> {
+  const { data, error } = await supabase
+    .from('expenses')
+    .update(patch)
+    .eq('id', id)
+    .select()
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that expense.'));
+  return toExpense(data);
+}
+
+export async function deleteExpense(id: string): Promise<void> {
+  const { error } = await supabase.from('expenses').delete().eq('id', id);
+  if (error) throw new Error(describeError(error, 'Could not delete that expense.'));
+}
+
+/**
+ * Bulk import from a Gmail scan.
+ *
+ * `ignoreDuplicates` against the partial unique index on (user_id, message_id)
+ * is what makes a second scan safe: a bank sends one mail per transaction, so
+ * the message id *is* the transaction key. Without it, re-scanning a mailbox
+ * would double every figure on the screen, which is the one failure an expense
+ * tracker cannot survive.
+ *
+ * Returns how many rows were actually new.
+ */
+export async function importExpenses(drafts: ExpenseDraft[]): Promise<number> {
+  if (drafts.length === 0) return 0;
+  const user_id = await currentUserId();
+
+  const { data, error } = await supabase
+    .from('expenses')
+    .upsert(
+      drafts.map((d) => ({ ...d, user_id })),
+      { onConflict: 'user_id,message_id', ignoreDuplicates: true },
+    )
+    .select('id');
+
+  if (error) throw new Error(describeError(error, 'Could not import those expenses.'));
+  return data?.length ?? 0;
+}
