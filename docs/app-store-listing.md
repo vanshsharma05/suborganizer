@@ -221,5 +221,7 @@ Suggested order, matching the strongest parts of the app:
 5. Subscriptions list
 6. A subscription showing what it has already cost
 
-**These need a real iPhone.** There is no simulator on Windows, so this is
-blocked until a device is available. See `ios-launch.md`.
+**These need a real iPhone.** There is no simulator on Windows, so this waits
+until a device is in hand. The two screenshots currently live on the App Store
+show a `TestFlight` status bar and a mid-scroll crop, and Apple's own notes cited
+Guideline 2.3.3 about them, so they are worth retaking rather than leaving.

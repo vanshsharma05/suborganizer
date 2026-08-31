@@ -1,8 +1,7 @@
 # Google OAuth verification — restricted scope
 
 What the Google Auth Platform submission needs for `gmail.readonly`, written
-27 Aug 2026. Companion to `docs/apple-recording-script.md`, which does the same
-job for Apple's review video.
+27 Aug 2026.
 
 **Where this goes:** Google Cloud Console → Google Auth Platform → **Data
 Access** → *Your restricted scopes* → Gmail scopes.
@@ -119,8 +118,12 @@ The reviewer signs in and runs this themselves, so the credentials in
 - a few subscription receipts in the inbox, or the scan finds nothing and
   demonstrates nothing
 
-Do not reuse the Apple demo account from `docs/apple-recording-script.md` —
-that one is for App Review and has no mail in it.
+A plus alias will not work. Gmail usernames allow letters, numbers and periods
+only, so `you+reviews@gmail.com` is a delivery alias for your own inbox and
+cannot be signed into. Nor can you fill a fresh account by forwarding receipts
+to it: `gmail.com` is the first entry in `IGNORED_DOMAINS` and the scan excludes
+it at the query level, so forwarded mail is never even fetched. The receipts
+have to arrive from the real merchant domains.
 
 ---
 
