@@ -161,6 +161,41 @@ with no Gmail involvement at all. So the cap is survivable — but it is a hard
 wall at user 101, and it should be cleared before the scan is marketed rather
 than after.
 
+## OUTCOME, 31 Aug 2026: the assessment is required
+
+Four of five checks passed - app functionality, branding, **appropriate data
+access**, and requesting minimum scopes. The scope justification below was
+accepted; Google agrees `gmail.readonly` is warranted and minimal.
+
+The fifth failed:
+
+> You are required to complete an ADA-CASA AL1 (formerly Tier 2) security
+> assessment for your application by the following date: **Nov 29, 2026**.
+
+**The argument in the next section did not persuade them.** It is kept below
+because the reasoning is sound and worth having on record, but the conclusion
+was wrong in practice. The likeliest reading: having a backend at all - Supabase
+- satisfies "ability to access data from or through a third-party server",
+whether or not Gmail data ever reaches it. Do not spend another round arguing
+this; Google has ruled.
+
+**The facts that matter:**
+
+  - AL1 is what is required. AL2 is optional and only buys a Workspace
+    Marketplace badge, which this app has no use for. Do not be upsold.
+  - 2 to 6 weeks to complete, so start by mid-October to clear 29 Nov.
+  - Annual, forever. This is a recurring cost, not a one-off.
+  - TAC Security is Google's preferred partner at a negotiated rate; any
+    ADA-authorized lab is allowed.
+  - Due-date extensions are requested **through the lab**, not from Google.
+  - **You must reply to the verification email** once resolved. Nothing moves
+    until you do - the clock is stopped on the developer, not on Google.
+
+Verification stays blocked meanwhile: the unverified warning shows on every
+scan, and the app is capped at 100 users who have granted the scope.
+
+---
+
 ## The security assessment, and the case against needing one
 
 `gmail.readonly` is a restricted scope, and Google's rule
