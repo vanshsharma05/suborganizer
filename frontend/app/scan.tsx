@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -38,7 +39,7 @@ import {
   ScanResult,
 } from '@/src/gmail';
 import { CATEGORY_COLORS, theme } from '@/src/theme';
-import { BrandAvatar } from '@/src/ui';
+import { BrandAvatar, Button } from '@/src/ui';
 
 type Phase = 'idle' | 'connecting' | 'scanning' | 'results' | 'importing';
 
@@ -139,8 +140,32 @@ export default function ScanScreen() {
     }, []),
   );
 
-  const connect = async () => {
+  /*
+   * Connecting is two steps now, and the first one is the point.
+   *
+   * Gmail's read scope is *restricted*, so until Google finishes verifying it
+   * they show a full-page "Google hasn't verified this app" warning with the
+   * safe-looking option being Back. People take it - they assume the app is
+   * dodgy - and the single most valuable feature never runs.
+   *
+   * No code removes that screen. What removes its damage is knowing it is
+   * coming: a warning you were told to expect reads as a formality, and the
+   * same warning arriving unannounced reads as a narrow escape. So this says
+   * what will appear, exactly which two things to tap, and why the warning
+   * exists - before handing over to Google.
+   *
+   * Delete this sheet when verification lands. Explaining a warning that no
+   * longer appears is its own kind of alarming.
+   */
+  const [explaining, setExplaining] = useState(false);
+
+  const connect = () => {
     setError(null);
+    setExplaining(true);
+  };
+
+  const reallyConnect = async () => {
+    setExplaining(false);
     setPhase('connecting');
     try {
       await connectMailbox();
@@ -335,8 +360,59 @@ export default function ScanScreen() {
   const drifted = actionable.filter((c) => c.drift);
   const tracked = (result?.candidates ?? []).filter((c) => c.existingId && !c.drift);
 
+  const warning = (
+    <Modal visible={explaining} animationType="slide" transparent statusBarTranslucent>
+      <Pressable style={s.backdrop} onPress={() => setExplaining(false)} />
+      <View style={[s.sheet, { paddingBottom: insets.bottom + 20 }]}>
+        <View style={s.grabber} />
+
+        <View style={s.warnIcon}>
+          <Ionicons name="information-circle" size={22} color={theme.color.brand} />
+        </View>
+
+        <Text style={s.warnTitle}>Google will show you a warning</Text>
+        <Text style={s.warnBody}>
+          On the next screen Google says it hasn&rsquo;t verified SubOrganizer. That is
+          expected. Reading Gmail needs Google&rsquo;s highest level of review, and ours is
+          still in progress.
+        </Text>
+
+        <View style={s.steps}>
+          <View style={s.step}>
+            <Text style={s.stepNum}>1</Text>
+            <Text style={s.stepText}>Tap <Text style={s.stepBold}>Advanced</Text> at the bottom left</Text>
+          </View>
+          <View style={s.step}>
+            <Text style={s.stepNum}>2</Text>
+            <Text style={s.stepText}>
+              Tap <Text style={s.stepBold}>Go to SubOrganizer (unsafe)</Text>
+            </Text>
+          </View>
+        </View>
+
+        <Text style={s.warnFoot}>
+          Google labels that link &ldquo;unsafe&rdquo; on every app it has not finished
+          reviewing, whoever built it. Your mail is read on this phone and never sent to
+          our servers. Only the subscriptions you approve are saved, and you can
+          disconnect any time.
+        </Text>
+
+        <Button
+          label="Continue to Google"
+          onPress={() => void reallyConnect()}
+          full
+          testID="scan-warning-continue"
+        />
+        <Pressable onPress={() => setExplaining(false)} style={s.notNow}>
+          <Text style={s.notNowText}>Not now</Text>
+        </Pressable>
+      </View>
+    </Modal>
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: theme.color.surface }}>
+      {warning}
       <View style={[s.header, { paddingTop: insets.top + 12 }]}>
         <Pressable onPress={goBack} style={s.backBtn} testID="scan-back">
           <Ionicons name="chevron-back" size={22} color={theme.color.ink} />
@@ -959,6 +1035,44 @@ function Flag({
 // ------------------------------------------------------------------ styles --
 
 const s = StyleSheet.create({
+  // -- the pre-consent warning sheet ---------------------------------------
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.4)' },
+  sheet: {
+    backgroundColor: theme.color.surface,
+    borderTopLeftRadius: 20, borderTopRightRadius: 20,
+    paddingHorizontal: 20, paddingTop: 10,
+  },
+  grabber: {
+    width: 36, height: 4, borderRadius: 2, alignSelf: 'center',
+    backgroundColor: theme.color.surfaceTertiary, marginBottom: 14,
+  },
+  warnIcon: {
+    width: 40, height: 40, borderRadius: 12, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: 'rgba(232,122,93,0.12)', marginBottom: 10,
+  },
+  warnTitle: { fontSize: 19, fontWeight: '700', color: theme.color.ink },
+  warnBody: {
+    fontSize: 13.5, color: theme.color.inkSoft, lineHeight: 20, marginTop: 6,
+  },
+  steps: {
+    backgroundColor: theme.color.raised, borderRadius: 14,
+    paddingVertical: 12, paddingHorizontal: 14, marginTop: 14, gap: 10,
+  },
+  step: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  stepNum: {
+    width: 20, height: 20, borderRadius: 10, overflow: 'hidden',
+    textAlign: 'center', lineHeight: 20, fontSize: 11, fontWeight: '700',
+    color: theme.color.onInverse, backgroundColor: theme.color.inverse,
+  },
+  stepText: { flex: 1, fontSize: 13.5, color: theme.color.ink },
+  stepBold: { fontWeight: '700' },
+  warnFoot: {
+    fontSize: 12, color: theme.color.inkSoft, lineHeight: 18,
+    marginTop: 14, marginBottom: 16,
+  },
+  notNow: { alignSelf: 'center', paddingVertical: 12, paddingHorizontal: 20 },
+  notNowText: { fontSize: 13.5, color: theme.color.inkSoft, fontWeight: '600' },
+
   header: {
     flexDirection: 'row',
     alignItems: 'center',
