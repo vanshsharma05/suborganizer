@@ -890,6 +890,8 @@ alter table public.expenses add column if not exists posted_on date;
 alter table public.loans    add column if not exists closed_on date;
 
 grant insert (posted_on), update (posted_on) on public.expenses to authenticated;
+-- Every field of a spend is sent when it is edited, this one included.
+grant update (message_id) on public.expenses to authenticated;
 grant update (closed_on) on public.loans to authenticated;
 
 -- ------------------------------------------ history, and putting things back --
