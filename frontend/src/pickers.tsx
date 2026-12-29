@@ -24,7 +24,6 @@ export function CategoryPicker({ value, onChange }: {
         <Press
           key={c.id}
           onPress={() => onChange(c.id)}
-          haptic="select"
           scale={0.93}
           role="radio"
           selected={c.id === value}

@@ -409,7 +409,6 @@ function SpendAgain({ spends }: { spends: Entry[] }) {
           <Press
             key={e.id}
             onPress={() => router.push({ pathname: '/add', params: { like: e.sourceId } })}
-            haptic="select"
             style={s.repeat}
             testID={`again-${e.name}`}
           >
@@ -503,7 +502,6 @@ function FirstTime() {
             <Press
               key={x.name}
               onPress={() => router.push({ pathname: '/subscription/[id]', params: { id: 'new', service: x.name } })}
-              haptic="select"
               label={x.name}
               style={s.service}
               testID={`start-${x.name}`}

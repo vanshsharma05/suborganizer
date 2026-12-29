@@ -15,7 +15,7 @@ import { BigAmount, Press } from '@/src/motion';
 import { Paywall } from '@/src/paywall';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
 import { MethodPicker, PickRow } from '@/src/pickers';
-import { usePopup } from '@/src/popup';
+import { usePopup, type Outcome } from '@/src/popup';
 import { statementHtml } from '@/src/report-pdf';
 import { Text } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
@@ -60,9 +60,9 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
   const [problem, setProblem] = useState<string | null>(null);
 
   const name = loans[0].person.trim();
-  const run = (work: Promise<void>, said = 'Marked as paid'): void => {
+  const run = (work: Promise<void>, said: string, what: Outcome): void => {
     setProblem(null);
-    work.then(() => done(said), (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
+    work.then(() => done(said, what), (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
   };
 
   /** A debt can hold two currencies; a repayment is always in one. */
@@ -83,7 +83,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
       body: 'It counts as still owed again.',
       icon: 'arrow-undo',
       stay: 'Keep it',
-      answers: [{ label: 'Undo', onPress: () => run(undoRepayment(id), 'Undone') }],
+      answers: [{ label: 'Undo', onPress: () => run(undoRepayment(id), 'Undone', 'undone') }],
     });
   };
 
@@ -203,7 +203,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
         onSave={(amount) => {
           const debt = settling!;
           setSettling(null);
-          run(settle(debt, { amount, paid_on: today, payment_method: method }, unit));
+          run(settle(debt, { amount, paid_on: today, payment_method: method }, unit), 'Marked as paid', 'paid');
         }}
         onClose={() => setSettling(null)}
       >

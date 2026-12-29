@@ -79,7 +79,7 @@ function Choice({ id, label, detail, icon, order, shown, onPress }: (typeof CHOI
   });
   return (
     <Animated.View style={rise}>
-      <Press onPress={onPress} haptic="press" style={s.choice} label={`${label}. ${detail}`} testID={`add-${id}`}>
+      <Press onPress={onPress} style={s.choice} label={`${label}. ${detail}`} testID={`add-${id}`}>
         <View style={s.icon}><Ionicons name={icon} size={22} color={color.onPanel} /></View>
         <View style={s.words}>
           <Text kind="heading">{label}</Text>

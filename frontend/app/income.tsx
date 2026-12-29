@@ -74,7 +74,7 @@ function Form({ from }: { from?: Income }) {
     setProblem(null);
     try {
       await work();
-      done(said, said === 'Deleted' ? 'trash' : undefined);
+      done(said, said === 'Deleted' ? 'deleted' : 'saved');
       close();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');

@@ -1,12 +1,11 @@
 /**
- * Touch feedback and movement.
+ * How things move, and how they answer a touch.
  *
  * Everything animates on the UI thread and nothing sets React state per frame,
  * so a busy screen never makes a movement stutter. Reanimated follows the
  * phone's "reduce motion" setting for every animation here by default.
  */
 
-import * as Haptics from 'expo-haptics';
 import React, { useEffect } from 'react';
 import {
   Pressable, StyleSheet, TextInput, View, type StyleProp, type TextStyle, type ViewStyle,
@@ -19,15 +18,6 @@ import { FONT } from './text';
 import { motion, radius, useTheme } from './theme';
 
 const AnimatedInput = Animated.createAnimatedComponent(TextInput);
-
-/** A small vibration. Never throws: some phones have no motor. */
-export function buzz(kind: 'select' | 'press' | 'success'): void {
-  const run =
-    kind === 'select' ? Haptics.selectionAsync()
-    : kind === 'press' ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
-    : Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-  run.catch(() => {});
-}
 
 /** Style properties that place an element in its parent rather than draw it. */
 const PLACEMENT = [
@@ -43,15 +33,13 @@ const PLACEMENT = [
  * it lays out exactly like a View with the same style.
  */
 export function Press({
-  onPress, children, style, scale = 0.97, haptic, disabled, hitSlop, label, role = 'button',
+  onPress, children, style, scale = 0.97, disabled, hitSlop, label, role = 'button',
   selected, expanded, testID,
 }: {
   onPress?: () => void;
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   scale?: number;
-  /** Only for taps that commit to something. A phone that always buzzes says nothing. */
-  haptic?: 'select' | 'press';
   disabled?: boolean;
   hitSlop?: number;
   /** Read aloud by a screen reader. Needed when there is no text inside. */
@@ -79,7 +67,6 @@ export function Press({
     <Pressable
       style={placed as ViewStyle}
       onPressIn={() => {
-        if (haptic) buzz(haptic);
         pressed.value = withSpring(1, motion.press);
       }}
       onPressOut={() => {

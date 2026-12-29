@@ -16,6 +16,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { categoryOf } from './categories';
+import { feel } from './feel';
 import { personKey } from './loans';
 import { Press } from './motion';
 import { serviceNamed } from './services';
@@ -170,7 +171,6 @@ export function Button({ label, onPress, look = 'filled', icon, busy, disabled, 
   return (
     <Press
       onPress={onPress}
-      haptic={look === 'filled' ? 'press' : undefined}
       disabled={disabled || busy}
       style={[s.button, { backgroundColor: fill }, style]}
       label={label}
@@ -220,7 +220,6 @@ export function Chip({ label, icon, selected = false, onPress, role = 'radio', t
   return (
     <Press
       onPress={onPress}
-      haptic="select"
       role={role}
       selected={selected}
       label={label}
@@ -259,7 +258,6 @@ export function Segmented<T extends string>({ options, value, onChange, style }:
         <Press
           key={o.value}
           onPress={() => onChange(o.value)}
-          haptic="select"
           role="radio"
           selected={o.value === value}
           label={o.label}
@@ -287,7 +285,17 @@ export function Toggle({ on, onChange, label }: {
 
   const knob = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * 22 }] }));
   return (
-    <Press onPress={() => onChange(!on)} haptic="select" role="switch" selected={on} label={label} scale={0.95} hitSlop={8}>
+    <Press
+      onPress={() => {
+        feel('give');
+        onChange(!on);
+      }}
+      role="switch"
+      selected={on}
+      label={label}
+      scale={0.95}
+      hitSlop={8}
+    >
       <View style={[s.track, on && s.trackOn]}>
         <Animated.View style={[s.knob, knob]} />
       </View>
@@ -415,6 +423,11 @@ export function Notice({ text, tone = 'bad', action, onAction }: {
   const { color } = useTheme();
   const tint = { bad: color.badTint, warn: color.warnTint, good: color.goodTint }[tone];
   const icon = ({ bad: 'alert-circle', warn: 'time', good: 'checkmark-circle' } as const)[tone];
+
+  useEffect(() => {
+    if (tone === 'bad') feel('failed');
+  }, [tone, text]);
+
   return (
     <Animated.View entering={FadeIn.duration(200)} style={[s.notice, { backgroundColor: tint }]} accessibilityLiveRegion="polite">
       <Ionicons name={icon} size={20} color={color[tone]} />
@@ -544,7 +557,10 @@ export function Sheet({ open, onClose, title, children }: {
 
   const drag = Gesture.Pan()
     .onChange((e) => {
-      pull.value = Math.max(0, pull.value + e.changeY);
+      const before = pull.value;
+      pull.value = Math.max(0, before + e.changeY);
+      // Felt at the point where letting go closes it.
+      if (before <= PULL_TO_CLOSE && pull.value > PULL_TO_CLOSE) scheduleOnRN(feel, 'give');
     })
     .onEnd((e) => {
       if (pull.value > PULL_TO_CLOSE || e.velocityY > FLICK_TO_CLOSE) scheduleOnRN(onClose);

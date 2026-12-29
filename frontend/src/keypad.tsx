@@ -54,7 +54,6 @@ export function Keypad({ value, onChange, night = false }: {
         <Press
           key={key}
           onPress={() => onChange(pressKey(value, key))}
-          haptic="select"
           scale={0.92}
           label={key === 'back' ? 'Delete' : key === '.' ? 'Decimal point' : key}
           style={s.key}

@@ -10,6 +10,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AddMenu } from '@/src/add-menu';
+import { feel } from '@/src/feel';
 import { useLedger } from '@/src/ledger';
 import { Press } from '@/src/motion';
 import { rescheduleReminders } from '@/src/notifications';
@@ -63,6 +64,7 @@ function Bar({ state, navigation }: BottomTabBarProps) {
   const current = state.routes[state.index].name;
 
   const toggle = useCallback((next: boolean) => {
+    if (next) feel('give');
     setOpen(next);
     shown.value = next ? withSpring(1, motion.settle) : withTiming(0, { duration: 180 });
   }, [shown]);
@@ -102,7 +104,6 @@ function Bar({ state, navigation }: BottomTabBarProps) {
         {TABS.slice(0, 2).map(tab)}
         <Press
           onPress={() => toggle(!open)}
-          haptic="press"
           scale={0.88}
           expanded={open}
           label={open ? 'Close' : 'Add something'}
@@ -137,7 +138,6 @@ function Tab({ name, label, icon, on, onPress }: (typeof TABS)[number] & { on: b
   return (
     <Press
       onPress={onPress}
-      haptic="select"
       scale={0.9}
       role="tab"
       selected={on}

@@ -8,7 +8,7 @@ import { useLedger } from '@/src/ledger';
 import { Press } from '@/src/motion';
 import { methodIcon, type MethodKind, type PaymentMethod } from '@/src/payment-methods';
 import { PickRow } from '@/src/pickers';
-import { usePopup } from '@/src/popup';
+import { usePopup, type Outcome } from '@/src/popup';
 import { Pouch } from '@/src/pouch';
 import { Text } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
@@ -39,9 +39,9 @@ export default function Wallet() {
   const banks = methods.filter((m) => m.kind === 'bank');
 
   /** Changes made while the panel stays open show for themselves. */
-  const run = (work: Promise<unknown>, said?: string): void => {
+  const run = (work: Promise<unknown>, said?: string, what?: Outcome): void => {
     setProblem(null);
-    work.then(() => said && done(said), (e: unknown) => {
+    work.then(() => said && done(said, what), (e: unknown) => {
       setPanel(null);
       setProblem(e instanceof Error ? e.message : 'Could not save that.');
     });
@@ -64,7 +64,7 @@ export default function Wallet() {
       icon: 'trash',
       danger: true,
       stay: 'Keep it',
-      answers: [{ label: 'Remove', onPress: () => run(removeMethod(method.id), 'Removed') }],
+      answers: [{ label: 'Remove', onPress: () => run(removeMethod(method.id), 'Removed', 'deleted') }],
     });
   };
   const add = (label: string, kind: MethodKind, debit: boolean): void => {
@@ -78,7 +78,7 @@ export default function Wallet() {
     body: 'The money goes back to where it was.',
     icon: 'arrow-undo',
     stay: 'Keep it',
-    answers: [{ label: 'Undo', onPress: () => run(undoMove(id), 'Undone') }],
+    answers: [{ label: 'Undo', onPress: () => run(undoMove(id), 'Undone', 'undone') }],
   });
 
   const title =
@@ -109,7 +109,7 @@ export default function Wallet() {
                 title={money(p.now!)}
                 detail={`${p.method.label}, ${p.due ? `by ${shortDay(p.due)}` : 'no date yet'}`}
                 right={(
-                  <Press onPress={() => router.push({ pathname: '/move', params: { to: p.method.label } })} haptic="press" style={s.pay} label={`Pay ${p.method.label}`} testID={`pay-${p.method.label}`}>
+                  <Press onPress={() => router.push({ pathname: '/move', params: { to: p.method.label } })} style={s.pay} label={`Pay ${p.method.label}`} testID={`pay-${p.method.label}`}>
                     <Text kind="label" style={s.payText}>Pay</Text>
                   </Press>
                 )}
@@ -281,7 +281,7 @@ function DayGrid({ value, onPick }: { value: number | null; onPick: (day: number
     <>
       <View style={s.days}>
         {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
-          <Press key={day} onPress={() => onPick(day)} haptic="select" scale={0.88} selected={day === value} label={dayName(day)} style={s.cell} testID={`day-${day}`}>
+          <Press key={day} onPress={() => onPick(day)} scale={0.88} selected={day === value} label={dayName(day)} style={s.cell} testID={`day-${day}`}>
             <View style={[s.day, day === value && s.dayOn]}>
               <Text kind="strong" tone={day === value ? 'onFill' : 'ink'} maxFontSizeMultiplier={1.1}>{day}</Text>
             </View>

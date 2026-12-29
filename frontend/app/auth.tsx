@@ -96,7 +96,6 @@ export default function SignIn() {
           <Press
             onPress={() => void go('google', signInWithGoogle)}
             disabled={busy !== null}
-            haptic="press"
             label="Continue with Google"
             style={s.white}
             testID="auth-google"

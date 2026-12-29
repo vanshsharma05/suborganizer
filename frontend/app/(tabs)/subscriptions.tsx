@@ -235,7 +235,6 @@ function Calendar({ active }: { active: readonly Subscription[] }) {
               <Press
                 key={iso}
                 onPress={() => setDay(on ? null : iso)}
-                haptic="select"
                 scale={0.9}
                 selected={on}
                 label={`${format(date, 'EEEE d MMMM')}, ${charges.map((c) => c.sub.name).join(', ')}`}

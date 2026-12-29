@@ -80,7 +80,6 @@ function Month({ value, earliest = '', latest = '9999', onPick }: {
             <Press
               key={iso}
               onPress={() => onPick(iso)}
-              haptic="select"
               scale={0.88}
               selected={on}
               disabled={iso < earliest || iso > latest}

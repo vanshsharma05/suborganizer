@@ -129,7 +129,7 @@ function Form({ from, editing }: { from?: Expense; editing: boolean }) {
         label: 'Delete',
         onPress: () => {
           removeExpense(from.id).then(() => {
-            done('Deleted', 'trash');
+            done('Deleted', 'deleted');
             close();
           }, (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
         },

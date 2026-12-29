@@ -83,7 +83,7 @@ function Offer({ want, worth, onClose, onBought }: {
     setBusy(null);
     if (result.status === 'purchased') {
       onClose();
-      done('You have Pro', 'star');
+      done('You have Pro', 'pro');
       onBought?.();
     } else if (result.status !== 'cancelled') {
       setProblem(result.reason);
@@ -137,7 +137,6 @@ function Offer({ want, worth, onClose, onBought }: {
             <Press
               key={id}
               onPress={() => setChosen(id)}
-              haptic="select"
               role="radio"
               selected={on}
               label={`${PLAN_TEXT[id].title}, ${price} ${PLAN_TEXT[id].per}`}

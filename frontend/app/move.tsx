@@ -66,7 +66,7 @@ export default function Move() {
     setProblem(null);
     try {
       await moveMoney({ from_method: from, to_method: to, amount: Number(typed), currency, moved_on: on });
-      done(paying ? 'Bill paid' : 'Moved', paying ? 'checkmark' : 'swap-horizontal');
+      done(paying ? 'Bill paid' : 'Moved', paying ? 'paid' : 'moved');
       close();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');

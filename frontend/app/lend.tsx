@@ -123,7 +123,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
         label: 'Delete',
         onPress: () => {
           removeLoan(from.id).then(() => {
-            done('Deleted', 'trash');
+            done('Deleted', 'deleted');
             close();
           }, (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
         },
@@ -140,7 +140,6 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
     <Animated.View layout={LinearTransition.duration(200)} style={s.shrink}>
       <Press
         onPress={() => setStep(to)}
-        haptic="select"
         scale={0.95}
         selected={step === to}
         label={value ? `${value}. Change` : hint}
@@ -308,7 +307,6 @@ function Options({ options, onPick }: { options: readonly { label: string; on: b
         <Press
           key={label}
           onPress={() => onPick(label)}
-          haptic="select"
           role="radio"
           selected={on}
           label={label}

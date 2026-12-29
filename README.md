@@ -52,6 +52,7 @@ frontend/
     savings.ts         the savings tips
     entitlements.ts    what is free and what is Pro
     theme.tsx, text.tsx, ui.tsx, motion.tsx, charts.tsx    the look
+    feel.ts            every vibration, and what each one means
 supabase/
   schema.sql           every table and rule, safe to run again
   migrations/          the changes that led there

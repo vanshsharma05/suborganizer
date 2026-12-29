@@ -11,8 +11,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { BackHandler, Keyboard, Pressable, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, FadeOutUp, SlideInUp, ZoomIn, ZoomOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { feel, type Feel } from './feel';
 import { Burst, Light } from './glow';
-import { buzz } from './motion';
 import { Text } from './text';
 import { GRADIENTS, radius, themed } from './theme';
 import { Button, type Icon } from './ui';
@@ -31,8 +31,20 @@ export type Question = {
 
 type Popup = {
   ask: (question: Question) => void;
-  done: (text: string, icon?: Icon) => void;
+  done: (text: string, what?: Outcome) => void;
 };
+
+const OUTCOMES = {
+  saved: { icon: 'checkmark', feel: 'saved' },
+  moved: { icon: 'swap-horizontal', feel: 'saved' },
+  undone: { icon: 'arrow-undo', feel: 'saved' },
+  paid: { icon: 'checkmark', feel: 'paid' },
+  pro: { icon: 'star', feel: 'paid' },
+  deleted: { icon: 'trash', feel: 'deleted' },
+} as const satisfies Record<string, { icon: Icon; feel: Feel }>;
+
+/** What happened. It picks the picture and the vibration. */
+export type Outcome = keyof typeof OUTCOMES;
 
 const Ctx = createContext<Popup | null>(null);
 
@@ -45,12 +57,13 @@ export function PopupProvider({ children }: { children: React.ReactNode }) {
 
   const ask = useCallback((next: Question) => {
     Keyboard.dismiss();
+    if (next.danger) feel('careful');
     setQuestion(next);
   }, []);
-  const done = useCallback((text: string, icon: Icon = 'checkmark') => {
-    buzz('success');
+  const done = useCallback((text: string, what: Outcome = 'saved') => {
+    feel(OUTCOMES[what].feel);
     count.current += 1;
-    setNote({ id: count.current, text, icon });
+    setNote({ id: count.current, text, icon: OUTCOMES[what].icon });
   }, []);
 
   useEffect(() => {

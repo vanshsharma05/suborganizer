@@ -220,7 +220,6 @@ function WhereItWent({ slices, name }: { slices: Slice<CategoryId>[]; name: stri
           <Animated.View key={x.key} layout={LinearTransition.duration(220)}>
             <Press
               onPress={() => choose(on ? null : x.key)}
-              haptic="select"
               scale={0.985}
               expanded={on}
               label={`${c.label}, ${money(x.amount)}, ${share(x.amount)}`}

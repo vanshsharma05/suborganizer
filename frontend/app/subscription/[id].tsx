@@ -94,7 +94,6 @@ function NewSubscription({ start }: { start?: Service }) {
               Keyboard.dismiss();
               setChosen(x);
             }}
-            haptic="select"
             label={x.name}
             style={s.service}
             testID={`service-${x.name}`}
@@ -166,7 +165,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
     setProblem(null);
     try {
       await work();
-      done(said, said === 'Deleted' ? 'trash' : undefined);
+      done(said, said === 'Deleted' ? 'deleted' : 'saved');
       leave();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');

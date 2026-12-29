@@ -144,7 +144,7 @@ export default function Profile() {
       </View>
 
       {!pro && canSell && (
-        <Press onPress={() => setPaying(true)} haptic="press" scale={0.98} style={s.offer} testID="profile-pro">
+        <Press onPress={() => setPaying(true)} scale={0.98} style={s.offer} testID="profile-pro">
           <Dawn style={s.dawn} />
           <View style={s.fill}>
             <Text kind="heading" tone="onPanel">Get Pro</Text>

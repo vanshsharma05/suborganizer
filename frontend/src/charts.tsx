@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, G } from 'react-native-svg';
 import { CATEGORIES, type CategoryId } from './categories';
-import { buzz, Press } from './motion';
+import { Press } from './motion';
 import { Text } from './text';
 import { motion, themed, useTheme } from './theme';
 
@@ -67,7 +67,6 @@ export function Ring({ slices, size, selected, onSelect, summary, children }: {
     const x = e.nativeEvent.locationX - size / 2;
     const y = e.nativeEvent.locationY - size / 2;
     const away = Math.hypot(x, y);
-    buzz('select');
     if (away < radius - STROKE || away > size / 2 + 12) return onSelect(null);
     const turn = (Math.atan2(x, -y) / (2 * Math.PI) + 1) % 1;
     const hit = arcs.find((a) => turn >= a.start && turn < a.start + a.share);
@@ -180,7 +179,6 @@ export function MonthBars({ months, selected, onSelect, money, label }: {
           <Press
             key={month}
             onPress={() => onSelect(month)}
-            haptic="select"
             scale={0.96}
             role="tab"
             selected={on}
