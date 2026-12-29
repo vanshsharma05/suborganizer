@@ -123,8 +123,15 @@ name, email address, other financial info, purchase history.
 **Notes for the reviewer:**
 
 ```
-Sign in with Apple, Google or email. A demo account with sample data is provided.
+Sign in with Apple, Google or email. A demo account with sample subscriptions is provided in the sign-in fields.
 Everything in the app is unlocked on iPhone and nothing is for sale in this build.
 To delete an account: tap the initial at the top of Home, scroll down, Delete my account. It takes effect at once.
 Version 2.0 removes the optional Gmail scan that earlier versions had. The app no longer asks for any Google data beyond sign-in.
+
+What it does: people write down what they spend, what repeats, what comes in and what friends owe them. The app shows what is free to spend after the bills still to come. It is a personal record. It does not connect to banks, move money, lend money or give financial advice. "Lent" and "borrowed" are notes about money between friends.
+
+Where things are: the tabs are Home, People, Subs and Reports. The + in the middle adds anything. "Type it" reads a line such as "Lunch 250 gpay", or the text of a screenshot the person picks. That reading happens on the phone with Apple's Vision framework.
+App lock (Profile, Safety) uses Face ID, Touch ID or the passcode and is off until someone turns it on.
+
+Services: Supabase (sign-in and database), Sign in with Apple, Google sign-in, open.er-api.com (exchange rate), Google's icon service (logos, by domain name only). Reminders are local notifications.
 ```
