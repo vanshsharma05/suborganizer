@@ -84,7 +84,7 @@ financial info* (spending, income, balances, money lent). Emails are **no longer
 declared: that was for Gmail scanning. Pictures are not declared either, because
 they are read on the phone and never leave it. Reading them uses ML Kit from
 Google Play services, which sends Google *diagnostics* and a *device or other ID*,
-so those two are declared as collected, for app functionality.
+so those two are declared as collected, for analytics.
 
 ## App Store
 
