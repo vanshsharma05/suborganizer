@@ -16,9 +16,10 @@ import { convertToPrimary, fmtMoney, useExchangeRate } from './currency';
 import { todayISO } from './dates';
 import { buildEntries, firstDay, monthOf, shiftMonth, type Entry } from './month';
 import { splitRepayment, type Debt } from './loans';
-import { STARTER_METHODS, type MethodKind, type PaymentMethod } from './payment-methods';
+import { STARTER_METHODS, type MethodKind, type MethodPatch, type PaymentMethod } from './payment-methods';
 import { EMPTY_LEDGER, readSnapshot, writeSnapshot, type LedgerData } from './snapshot';
 import { describeError } from './supabase';
+import { pockets as countPockets, type Pocket } from './wallet';
 
 /** Months loaded, this one included: a full year and one to compare with. */
 export const MONTHS_LOADED = 13;
@@ -27,12 +28,14 @@ export const MONTHS_LOADED = 13;
 const FRESH_FOR_MS = 60_000;
 
 const HOLDING_METHODS: PaymentMethod[] = STARTER_METHODS.map((m) => ({
-  ...m, id: m.label, balance: null, balance_at: null,
+  ...m, id: m.label, balance: null, balance_at: null, due_day: null, bank_id: null,
 }));
 
 type LedgerValue = LedgerData & {
   /** Every payment, newest first, in the person's own currency. */
   entries: Entry[];
+  /** What is in each place, and what is owed on each card. */
+  pockets: Pocket[];
   /** False only until the first data arrives, from the phone or the server. */
   ready: boolean;
   /** Why the numbers may be out of date, or null. */
@@ -52,9 +55,11 @@ type LedgerValue = LedgerData & {
   snoozeSub: (id: string, days: number) => Promise<void>;
   saveBudget: (category: string, amount: number) => Promise<void>;
   removeBudget: (category: string) => Promise<void>;
-  addMethod: (label: string, kind: MethodKind) => Promise<void>;
+  addMethod: (label: string, kind: MethodKind) => Promise<PaymentMethod>;
   removeMethod: (id: string) => Promise<void>;
-  setBalance: (id: string, balance: number | null) => Promise<void>;
+  changeMethod: (id: string, patch: MethodPatch) => Promise<void>;
+  moveMoney: (input: api.TransferInput) => Promise<void>;
+  undoMove: (id: string) => Promise<void>;
   saveLoan: (id: string | null, input: api.LoanInput) => Promise<void>;
   removeLoan: (id: string) => Promise<void>;
   /** Money given back, spread over that person's loans, the earliest due first. */
@@ -104,12 +109,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       before = saves.current;
       answers = await Promise.allSettled([
         api.listSubscriptions(), api.listPriceChanges(), api.listExpenses(since),
-        api.listBudgets(), loadMethods(), api.listLoans(), api.listIncomes(),
+        api.listBudgets(), loadMethods(), api.listLoans(), api.listIncomes(), api.listTransfers(since),
       ]);
       if (owner.current !== who) return;
     } while (before !== saves.current);
 
-    const [subs, changes, expenses, budgets, methods, loans, incomes] = answers;
+    const [subs, changes, expenses, budgets, methods, loans, incomes, transfers] = answers;
     // Whatever failed keeps what it had, so one bad answer cannot blank the rest.
     setData((had) => ({
       subs: subs.status === 'fulfilled' ? subs.value : had.subs,
@@ -119,6 +124,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       methods: methods.status === 'fulfilled' ? methods.value : had.methods,
       loans: loans.status === 'fulfilled' ? loans.value : had.loans,
       incomes: incomes.status === 'fulfilled' ? incomes.value : had.incomes,
+      transfers: transfers.status === 'fulfilled' ? transfers.value : had.transfers,
     }));
     const failure = answers.find((a) => a.status === 'rejected');
     setError(failure ? describeError(failure.reason, 'Could not load the latest numbers.') : null);
@@ -249,15 +255,28 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         await api.addPaymentMethods([{ label, kind }]);
         const methods = await api.listPaymentMethods();
         change(() => ({ methods }));
+        const made = methods.find((m) => m.label === label);
+        if (!made) throw new Error('Could not save that.');
+        return made;
       },
       async removeMethod(id: string) {
         await api.deletePaymentMethod(id);
         change((had) => ({ methods: had.methods.filter((m) => m.id !== id) }));
       },
-      async setBalance(id: string, balance: number | null) {
-        await api.setMethodBalance(id, balance);
+      async changeMethod(id: string, patch: MethodPatch) {
+        await api.updatePaymentMethod(id, patch);
         const methods = await api.listPaymentMethods();
         change(() => ({ methods }));
+      },
+      async moveMoney(input: api.TransferInput) {
+        const saved = await api.createTransfer(input);
+        change((had) => ({
+          transfers: [saved, ...had.transfers].sort((a, b) => b.moved_on.localeCompare(a.moved_on)),
+        }));
+      },
+      async undoMove(id: string) {
+        await api.deleteTransfer(id);
+        change((had) => ({ transfers: had.transfers.filter((t) => t.id !== id) }));
       },
       async saveLoan(id: string | null, input: api.LoanInput) {
         putLoan(id ? await api.updateLoan(id, input) : await api.createLoan(input));
@@ -290,13 +309,18 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currency]);
 
+  const methods = data.methods.length > 0 ? data.methods : HOLDING_METHODS;
+  const pockets = useMemo(
+    () => countPockets(methods, { ...data, today, convert }),
+    [methods, data, today, convert],
+  );
+
   const value = useMemo<LedgerValue>(
     () => ({
       ...data,
-      methods: data.methods.length > 0 ? data.methods : HOLDING_METHODS,
-      entries, ready, error, today, currency, convert, money, refresh, ...actions,
+      methods, entries, pockets, ready, error, today, currency, convert, money, refresh, ...actions,
     }),
-    [data, entries, ready, error, today, currency, convert, money, refresh, actions],
+    [data, methods, entries, pockets, ready, error, today, currency, convert, money, refresh, actions],
   );
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

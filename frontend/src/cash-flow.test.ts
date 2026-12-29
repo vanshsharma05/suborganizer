@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { Expense, Income, Loan, Subscription } from './api';
+import type { Expense, Income, Loan, Subscription, Transfer } from './api';
 import { monthFlow, nextMoves } from './cash-flow';
 import { arrivals, incomeDates } from './income';
 import { buildEntries } from './month';
 import type { PaymentMethod } from './payment-methods';
-import { pockets } from './wallet';
+import { pockets, worth } from './wallet';
 
 const TODAY = '2026-12-29';
 const same = (n: number): number => n;
@@ -81,7 +81,7 @@ describe('monthFlow', () => {
 
 describe('nextMoves', () => {
   const next = (over: object = {}) => nextMoves({
-    subs: [sub()], incomes: [salary()], loans: [loan()], today: TODAY, until: '2027-01-10', convert: same, ...over,
+    subs: [sub()], incomes: [salary()], loans: [loan()], pockets: [], today: TODAY, until: '2027-01-10', convert: same, ...over,
   });
   it('mixes money out and money in by date', () => {
     expect(next().map((m) => [m.kind, m.on, m.amount])).toEqual([
@@ -100,13 +100,18 @@ describe('nextMoves', () => {
 });
 
 describe('pockets', () => {
-  const method = (label: string, kind: PaymentMethod['kind'], balance: number | null = null): PaymentMethod => ({
+  const method = (label: string, kind: PaymentMethod['kind'], balance: number | null = null, over: Partial<PaymentMethod> = {}): PaymentMethod => ({
     id: label, label, kind, balance, balance_at: balance === null ? null : `${TODAY}T10:00:00Z`,
+    due_day: null, bank_id: null, ...over,
+  });
+  const all = (methods: PaymentMethod[], over: object = {}) => pockets(methods, {
+    expenses: [], subs: [], changes: [], loans: [], incomes: [], transfers: [], today: '2026-12-31', convert: same, ...over,
   });
   const now = (methods: PaymentMethod[], over: object = {}) =>
-    Object.fromEntries(pockets(methods, {
-      expenses: [], subs: [], changes: [], loans: [], incomes: [], today: '2026-12-31', convert: same, ...over,
-    }).map((p) => [p.method.label, p.now]));
+    Object.fromEntries(all(methods, over).map((p) => [p.method.label, p.now]));
+  const move = (from_method: string, to_method: string, amount: number, moved_on = '2026-12-30'): Transfer => ({
+    id: `${from_method}${moved_on}`, from_method, to_method, amount, currency: 'INR', moved_on, created_at: `${moved_on}T18:00:00Z`,
+  });
 
   it('says nothing until its owner does', () => expect(now([method('Cash', 'cash')])).toEqual({ Cash: null }));
   it('takes off only what was written after the balance', () => {
@@ -131,5 +136,54 @@ describe('pockets', () => {
     });
     const methods = [method('Cash', 'cash', 6000), method('Bank', 'bank', 0)];
     expect(now(methods, { loans: [lent], incomes: [salary()] })).toEqual({ Cash: 1000, Bank: 64000 });
+  });
+  it('moves cash from an ATM without spending it', () => {
+    const methods = [method('Cash', 'cash', 500), method('Bank', 'bank', 10000)];
+    expect(now(methods, { transfers: [move('Bank', 'Cash', 2000)] })).toEqual({ Cash: 2500, Bank: 8000 });
+  });
+  it('takes UPI and debit cards out of the bank they belong to', () => {
+    const methods = [
+      method('SBI', 'bank', 1000), method('HDFC', 'bank', 5000),
+      method('GPay', 'upi', null, { bank_id: 'HDFC' }), method('Debit', 'card', null, { bank_id: 'SBI' }),
+    ];
+    const expenses = [spend({ payment_method: 'GPay' }), spend({ id: 'd', payment_method: 'Debit', amount: 100 })];
+    expect(now(methods, { expenses })).toEqual({ SBI: 900, HDFC: 4800, GPay: null, Debit: null });
+  });
+
+  describe('credit cards', () => {
+    const visa = method('Visa', 'card', 3000, { due_day: 5 });
+    const bank = method('Bank', 'bank', 10000);
+    const bought = spend({ payment_method: 'Visa', amount: 700 });
+
+    it('owes more after spending', () => expect(now([visa], { expenses: [bought] })).toEqual({ Visa: 3700 }));
+    it('is paid out of the bank, and never counted twice', () => {
+      expect(now([bank, visa], { expenses: [bought], transfers: [move('Bank', 'Visa', 3700)] })).toEqual({ Bank: 6300, Visa: 0 });
+    });
+    it('is due on its day, until nothing is owed', () => {
+      expect(all([visa])[0].due).toBe('2027-01-05');
+      expect(all([bank, visa], { transfers: [move('Bank', 'Visa', 3000)] })[1].due).toBeNull();
+      expect(all([method('Visa', 'card', 3000)])[0].due).toBeNull();
+    });
+    it('moves to next month once the bill is cleared, whatever is bought after', () => {
+      const later = spend({ payment_method: 'Visa', amount: 400, spent_on: '2026-12-31', created_at: '2026-12-31T10:00:00Z' });
+      expect(all([bank, visa], { expenses: [later], transfers: [move('Bank', 'Visa', 3000)] })[1]).toMatchObject({ now: 400, due: '2027-02-05' });
+    });
+    it('stays due when only part was paid', () => {
+      expect(all([bank, visa], { transfers: [move('Bank', 'Visa', 1000)] })[1]).toMatchObject({ now: 2000, due: '2027-01-05' });
+    });
+    it('is due on the last day of a short month', () => {
+      const card = method('Visa', 'card', 3000, { due_day: 31 });
+      expect(all([card], { today: '2027-02-10' })[0].due).toBe('2027-02-28');
+    });
+    it('shows up in what is next', () => {
+      const moves = nextMoves({
+        subs: [], incomes: [], loans: [], pockets: all([visa]), today: TODAY, until: '2027-01-10', convert: same,
+      });
+      expect(moves).toEqual([{ kind: 'bill', id: 'b:Visa', on: '2027-01-05', amount: -3000, card: 'Visa' }]);
+    });
+    it('is kept apart from what someone has', () => {
+      const paidTooMuch = method('Amex', 'card', -200);
+      expect(worth(all([bank, method('Cash', 'cash', 500), visa, paidTooMuch]))).toEqual({ have: 10500, owe: 3000 });
+    });
   });
 });

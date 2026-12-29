@@ -5,7 +5,7 @@
  * so this is free and complete.
  */
 
-import type { Expense, Income, Loan, Subscription } from './api';
+import type { Expense, Income, Loan, Subscription, Transfer } from './api';
 import { categoryOf } from './categories';
 import { owedOn } from './loans';
 import { methodLabel } from './payment-methods';
@@ -25,11 +25,12 @@ const HEADERS = [
   'Status', 'Notes',
 ];
 
-export function toCSV({ subs, expenses, incomes, loans }: {
+export function toCSV({ subs, expenses, incomes, loans, transfers }: {
   subs: readonly Subscription[];
   expenses: readonly Expense[];
   incomes: readonly Income[];
   loans: readonly Loan[];
+  transfers: readonly Transfer[];
 }): string {
   const rows = [
     HEADERS,
@@ -55,6 +56,10 @@ export function toCSV({ subs, expenses, incomes, loans }: {
         l.direction === 'lent' ? 'Got back' : 'Gave back', l.person, r.amount.toFixed(2), l.currency, '', r.paid_on,
         methodLabel(r.payment_method), '', '', '', '',
       ]),
+    ]),
+    ...transfers.map((t) => [
+      'Moved', `${t.from_method} to ${t.to_method}`, t.amount.toFixed(2), t.currency, '', t.moved_on, t.from_method,
+      '', '', '', '',
     ]),
   ];
   // The mark at the start is what makes Excel read ₹ and Hindi names correctly.

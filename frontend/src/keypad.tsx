@@ -71,16 +71,12 @@ export function Keypad({ value, onChange, night = false }: {
   );
 }
 
-/** The keypad on its own panel, for forms where the amount is one of many answers. */
-export function AmountSheet({ open, title, value, currency, saveLabel, most, zero, onSave, onClose, onRemove, children }: {
-  open: boolean;
-  title: string;
+type EntryProps = {
   /** What to start from. */
   value: number;
   currency: string;
   saveLabel: string;
   onSave: (amount: number) => void;
-  onClose: () => void;
   onRemove?: () => void;
   /** The largest amount that makes sense. */
   most?: number;
@@ -88,29 +84,23 @@ export function AmountSheet({ open, title, value, currency, saveLabel, most, zer
   zero?: boolean;
   /** Another question, between the amount and the keys. */
   children?: React.ReactNode;
+};
+
+/** The keypad on its own panel, for forms where the amount is one of many answers. */
+export function AmountSheet({ open, title, onClose, ...entry }: EntryProps & {
+  open: boolean;
+  title: string;
+  onClose: () => void;
 }) {
   return (
     <Sheet open={open} onClose={onClose} title={title}>
-      {open && (
-        <Entry value={value} currency={currency} saveLabel={saveLabel} most={most} zero={zero} onSave={onSave} onRemove={onRemove}>
-          {children}
-        </Entry>
-      )}
+      {open && <AmountEntry {...entry} />}
     </Sheet>
   );
 }
 
-/** Mounted fresh each time the sheet opens, so it always starts from `value`. */
-function Entry({ value, currency, saveLabel, most = Infinity, zero = false, onSave, onRemove, children }: {
-  value: number;
-  currency: string;
-  saveLabel: string;
-  most?: number;
-  zero?: boolean;
-  onSave: (amount: number) => void;
-  onRemove?: () => void;
-  children?: React.ReactNode;
-}) {
+/** Goes inside a sheet. Mounted fresh each time, so it always starts from `value`. */
+export function AmountEntry({ value, currency, saveLabel, most = Infinity, zero = false, onSave, onRemove, children }: EntryProps) {
   const [typed, setTyped] = useState(() => toTyped(value));
   const amount = Number(typed);
   return (

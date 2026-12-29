@@ -24,7 +24,7 @@ const loan: Loan = {
 };
 
 const csv = (over: Partial<Parameters<typeof toCSV>[0]>): string =>
-  toCSV({ subs: [], expenses: [], incomes: [], loans: [], ...over });
+  toCSV({ subs: [], expenses: [], incomes: [], loans: [], transfers: [], ...over });
 
 const lines = (csv: string): string[] => csv.replace('\uFEFF', '').trim().split('\r\n');
 
@@ -35,6 +35,11 @@ describe('toCSV', () => {
     expect(out[0]).toContain('"Paid with"');
     expect(out[1]).toContain('Netflix');
     expect(out[2]).toContain('"GPay"');
+  });
+
+  it('lists money moved apart from spending', () => {
+    const transfers = [{ id: 't', from_method: 'HDFC Bank', to_method: 'Visa', amount: 9000, currency: 'INR', moved_on: '2026-08-05', created_at: '' }];
+    expect(lines(csv({ transfers }))[1]).toContain('"Moved","HDFC Bank to Visa","9000.00"');
   });
 
   it('keeps quotes and commas inside their cell', () => {

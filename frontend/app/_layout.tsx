@@ -7,6 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/src/auth-context';
 import { LedgerProvider } from '@/src/ledger';
+import { PopupProvider } from '@/src/popup';
 import { PurchaseProvider } from '@/src/purchases';
 import { returnGmailAccess } from '@/src/session-data';
 import { Splash } from '@/src/splash';
@@ -28,7 +29,9 @@ export default function RootLayout() {
           <AuthProvider>
             <LedgerProvider>
               <PurchaseProvider>
-                <Screens />
+                <PopupProvider>
+                  <Screens />
+                </PopupProvider>
               </PurchaseProvider>
             </LedgerProvider>
           </AuthProvider>
@@ -65,6 +68,7 @@ function Screens() {
             <Stack.Screen name="add" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="income" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="lend" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="move" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="subscription/[id]" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="savings" />
             <Stack.Screen name="budgets" />

@@ -30,7 +30,7 @@ export default function MoneyIn() {
     [incomes, today, convert],
   );
   const coming = useMemo(
-    () => nextMoves({ subs: [], incomes, loans, today, until: shiftISODate(today, DAYS_AHEAD), convert })
+    () => nextMoves({ subs: [], pockets: [], incomes, loans, today, until: shiftISODate(today, DAYS_AHEAD), convert })
       // What arrives today is already counted above.
       .filter((m) => m.amount > 0 && (m.kind === 'debt' || m.on > today)),
     [incomes, loans, today, convert],

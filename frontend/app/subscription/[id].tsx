@@ -1,7 +1,7 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Alert, Keyboard, View } from 'react-native';
+import { Keyboard, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import type { Subscription } from '@/src/api';
 import { CancelSheet } from '@/src/cancel-sheet';
@@ -15,9 +15,10 @@ import { AmountSheet } from '@/src/keypad';
 import { fullDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { chargesOf } from '@/src/month';
-import { buzz, Press } from '@/src/motion';
+import { Press } from '@/src/motion';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
 import { CategoryPicker, MethodPicker, PickRow } from '@/src/pickers';
+import { usePopup } from '@/src/popup';
 import { searchServices, serviceNamed, type Service } from '@/src/services';
 import { Text } from '@/src/text';
 import { radius, themed, useTheme } from '@/src/theme';
@@ -116,6 +117,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
   const {
     methods, changes, expenses, currency: own, today, saveSub, removeSub, setSubStatus,
   } = useLedger();
+  const { ask, done } = usePopup();
 
   /** What it opened with, to tell whether anything was changed. */
   const [first] = useState(() => {
@@ -149,19 +151,22 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
 
   const close = (): void => {
     if (!changed) return leave();
-    Alert.alert('Leave without saving?', sub ? 'Your changes will be lost.' : 'This will not be added.', [
-      { text: 'Keep editing', style: 'cancel' },
-      { text: 'Leave', style: 'destructive', onPress: leave },
-    ]);
+    ask({
+      title: 'Leave without saving?',
+      body: sub ? 'Your changes will be lost.' : 'This will not be added.',
+      icon: 'exit',
+      stay: 'Keep editing',
+      answers: [{ label: 'Leave', onPress: leave }],
+    });
   };
 
   /** Runs a change and leaves, or stays and says what went wrong. */
-  const finish = async (work: () => Promise<void>): Promise<void> => {
+  const finish = async (work: () => Promise<void>, said = 'Saved'): Promise<void> => {
     setBusy(true);
     setProblem(null);
     try {
       await work();
-      buzz('success');
+      done(said, said === 'Deleted' ? 'trash' : undefined);
       leave();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');
@@ -195,10 +200,14 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
 
   const remove = (): void => {
     if (!sub) return;
-    Alert.alert(`Delete ${sub.name}?`, 'Its past payments leave your reports too. To keep them, mark it as cancelled instead.', [
-      { text: 'Keep it', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: () => void finish(() => removeSub(sub.id)) },
-    ]);
+    ask({
+      title: `Delete ${sub.name}?`,
+      body: 'Its past payments leave your reports too. To keep them, mark it as cancelled instead.',
+      icon: 'trash',
+      danger: true,
+      stay: 'Keep it',
+      answers: [{ label: 'Delete', onPress: () => void finish(() => removeSub(sub.id), 'Deleted') }],
+    });
   };
 
   return (

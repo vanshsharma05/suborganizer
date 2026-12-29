@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { dayLabel } from '@/src/labels';
+import { Dawn } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
 import { openDebts, personKey, type Debt } from '@/src/loans';
 import { BigAmount, fitAmount, Press, Skeleton } from '@/src/motion';
@@ -185,6 +186,7 @@ function Nobody({ onGive, onTake }: { onGive: () => void; onTake: () => void }) 
   return (
     <Screen tab>
       <View style={s.nobody}>
+        <Dawn style={s.dawn} />
         <Text kind="title" tone="onPanel" accessibilityRole="header">Never ask “did you pay me back?” again</Text>
         <Text tone="onPanel">
           Write down who took money and when they return it. We remind you two days before, and you can nudge them on WhatsApp in one tap.
@@ -214,5 +216,6 @@ const useStyles = themed((t) => ({
   owe: { flexDirection: 'row', alignItems: 'baseline', marginTop: 28 },
   buttons: { flexDirection: 'row', gap: 10, marginTop: 20 },
   list: { paddingVertical: 4 },
-  nobody: { gap: 16, padding: 24, marginTop: 14, borderRadius: radius.xl, backgroundColor: t.color.panel },
+  nobody: { gap: 16, padding: 24, marginTop: 14 },
+  dawn: { borderRadius: radius.xl },
 }));

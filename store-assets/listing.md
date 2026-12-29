@@ -21,7 +21,7 @@ Where did this month's money go? SubOrganizer answers that in one look.
 Write down a spend in a few seconds. Add your salary once. From then on the first screen tells you one number: how much is left to spend, after the bills that are still to come.
 
 SPENDING, HOWEVER YOU PAY
-Cash, cards and UPI, each with its own name. See what went through GPay, what went on the card, and what is left in your wallet.
+Cash, cards and UPI, each with its own name. See what went through GPay, what went on the card, how much is in each bank, and which card bill is due next.
 
 SUBSCRIPTIONS AND BILLS
 Netflix, rent, the phone plan, the gym. Get a reminder before each payment, while there is still time to say no. When you want to stop one, the app shows the steps to cancel it and counts the money you keep.
@@ -58,7 +58,7 @@ A completely new SubOrganizer.
 - See what is left to spend this month
 - Write down money you lend, with the day it comes back
 - Salary and other money coming in, with dates
-- Your wallet: cash and bank in one place
+- Your wallet: cash, every bank and card bills in one place
 - New reports, with a PDF to send
 - Larger text, a dark look, and a new logo
 

@@ -1,5 +1,5 @@
 /**
- * What the round button opens: the five things people come to write down, in
+ * What the round button opens: the six things people come to write down, in
  * their own words. It grows out of the bar and folds back into it.
  */
 
@@ -18,6 +18,7 @@ const CHOICES: { label: string; detail: string; icon: Icon; href: Href; id: stri
   { id: 'got', label: 'I got money', detail: 'Salary, rent, a gift', icon: 'arrow-down', href: '/income' },
   { id: 'lent', label: 'I lent money', detail: 'A friend owes me', icon: 'person-add', href: '/lend' },
   { id: 'borrowed', label: 'I borrowed', detail: 'I owe a friend', icon: 'person-remove', href: { pathname: '/lend', params: { direction: 'borrowed' } } },
+  { id: 'moved', label: 'I moved money', detail: 'ATM, card bill, bank to bank', icon: 'swap-horizontal', href: '/move' },
   { id: 'repeats', label: 'It repeats', detail: 'Netflix, rent, gym, phone', icon: 'repeat', href: { pathname: '/subscription/[id]', params: { id: 'new' } } },
 ];
 
@@ -70,7 +71,8 @@ function Choice({ id, label, detail, icon, order, shown, onPress }: (typeof CHOI
 }) {
   const s = useStyles();
   const { color } = useTheme();
-  const start = order * 0.1;
+  // The last to start still has to finish by the time the menu is open.
+  const start = (order / CHOICES.length) * 0.4;
   const rise = useAnimatedStyle(() => {
     const at = interpolate(shown.value, [start, start + 0.6], [0, 1], Extrapolation.CLAMP);
     return { opacity: at, transform: [{ translateY: (1 - at) * 46 }, { scale: 0.92 + at * 0.08 }] };

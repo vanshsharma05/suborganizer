@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Alert, Keyboard, View } from 'react-native';
+import { Keyboard, View } from 'react-native';
 import { AmountForm } from '@/src/amount-form';
 import type { Expense } from '@/src/api';
 import { categoryOf, type CategoryId } from '@/src/categories';
@@ -10,9 +10,9 @@ import { guessCategory } from '@/src/guess-category';
 import { toTyped } from '@/src/keypad';
 import { dayLabel } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
-import { buzz } from '@/src/motion';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
 import { CategoryPicker, MethodPicker, PickRow } from '@/src/pickers';
+import { usePopup } from '@/src/popup';
 import { plainName } from '@/src/services';
 import { Text } from '@/src/text';
 import { themed } from '@/src/theme';
@@ -43,6 +43,7 @@ function Form({ from, editing }: { from?: Expense; editing: boolean }) {
   const s = useStyles();
   const close = useClose();
   const { expenses, methods, currency, today, saveExpense, removeExpense } = useLedger();
+  const { ask, done } = usePopup();
 
   const [typed, setTyped] = useState(() => toTyped(from?.amount ?? 0));
   const [name, setName] = useState(from?.merchant ?? '');
@@ -108,7 +109,7 @@ function Form({ from, editing }: { from?: Expense; editing: boolean }) {
         for_work: forWork,
         notes: from?.notes ?? null,
       });
-      buzz('success');
+      done('Saved');
       close();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');
@@ -118,17 +119,22 @@ function Form({ from, editing }: { from?: Expense; editing: boolean }) {
 
   const remove = (): void => {
     if (!from) return;
-    Alert.alert(`Delete ${from.merchant}?`, 'This payment is removed from your totals and reports.', [
-      { text: 'Keep it', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
+    ask({
+      title: `Delete ${from.merchant}?`,
+      body: 'This payment is removed from your totals and reports.',
+      icon: 'trash',
+      danger: true,
+      stay: 'Keep it',
+      answers: [{
+        label: 'Delete',
         onPress: () => {
-          removeExpense(from.id).then(close, (e: unknown) =>
-            setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
+          removeExpense(from.id).then(() => {
+            done('Deleted', 'trash');
+            close();
+          }, (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
         },
-      },
-    ]);
+      }],
+    });
   };
 
   return (

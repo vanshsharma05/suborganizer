@@ -6,7 +6,7 @@ import type { Move } from './cash-flow';
 import { dayLabel } from './labels';
 import { useLedger } from './ledger';
 import { Text } from './text';
-import { Avatar, BrandIcon, Row } from './ui';
+import { Avatar, BrandIcon, CategoryIcon, Row } from './ui';
 import { whenLabel } from './upcoming';
 
 /** "−₹649" or "+₹62,000". */
@@ -46,6 +46,12 @@ export function MoveRow({ move, last }: { move: Move; last?: boolean }) {
           open: () => router.push({ pathname: '/person/[name]', params: { name: debt.key } }),
         };
       }
+      case 'bill':
+        return {
+          lead: <CategoryIcon category="Bills" icon="card" />,
+          title: `${move.card} bill`, detail: day,
+          open: () => router.push({ pathname: '/move', params: { to: move.card } }),
+        };
     }
   })();
 

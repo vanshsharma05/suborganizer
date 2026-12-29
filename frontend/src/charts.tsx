@@ -236,7 +236,7 @@ function Bar({ share, on, order, height, round }: {
 
   const look = useAnimatedStyle(() => ({
     height: Math.max(6, Math.max(0, grown.value) * height),
-    backgroundColor: interpolateColor(lit.value, [0, 1], [color.tint, color.violet]),
+    backgroundColor: interpolateColor(lit.value, [0, 1], [color.tint, color.orange]),
   }));
   return <Animated.View style={[{ width: '100%', borderRadius: round }, look]} />;
 }

@@ -1,19 +1,21 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { Alert, Linking, useWindowDimensions, View } from 'react-native';
+import { Linking, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition, ZoomIn } from 'react-native-reanimated';
 import type { Loan } from '@/src/api';
 import { useAuth } from '@/src/auth-context';
 import { fmtMoney } from '@/src/currency';
 import { AmountSheet } from '@/src/keypad';
 import { dayLabel, fullDay, shortDay } from '@/src/labels';
+import { Dawn } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
 import { openDebts, owedOn, personKey, reminderText, type Debt } from '@/src/loans';
-import { BigAmount, buzz, Press } from '@/src/motion';
+import { BigAmount, Press } from '@/src/motion';
 import { Paywall } from '@/src/paywall';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
 import { MethodPicker, PickRow } from '@/src/pickers';
+import { usePopup } from '@/src/popup';
 import { statementHtml } from '@/src/report-pdf';
 import { Text } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
@@ -51,15 +53,16 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
   const router = useRouter();
   const { user } = useAuth();
   const { today, currency, money, settle, undoRepayment } = useLedger();
+  const { ask, done } = usePopup();
   const { make, busy, problem: pdfProblem, locked, unlock } = usePdf();
   const [settling, setSettling] = useState<Debt | null>(null);
   const [method, setMethod] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
   const name = loans[0].person.trim();
-  const run = (work: Promise<void>): void => {
+  const run = (work: Promise<void>, said = 'Marked as paid'): void => {
     setProblem(null);
-    work.then(() => buzz('success'), (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
+    work.then(() => done(said), (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
   };
 
   /** A debt can hold two currencies; a repayment is always in one. */
@@ -75,10 +78,13 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
   };
 
   const undo = (id: string, amount: string): void => {
-    Alert.alert(`Undo ${amount}?`, 'It counts as still owed again.', [
-      { text: 'Keep it', style: 'cancel' },
-      { text: 'Undo', style: 'destructive', onPress: () => run(undoRepayment(id)) },
-    ]);
+    ask({
+      title: `Undo ${amount}?`,
+      body: 'It counts as still owed again.',
+      icon: 'arrow-undo',
+      stay: 'Keep it',
+      answers: [{ label: 'Undo', onPress: () => run(undoRepayment(id), 'Undone') }],
+    });
   };
 
   const again = (direction: Loan['direction']): void =>
@@ -103,6 +109,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
         const late = (debt.days ?? 0) < 0;
         return (
           <Animated.View key={debt.direction} layout={LinearTransition.duration(240)} style={s.debt}>
+            <Dawn style={s.dawn} />
             <Text kind="strong" tone="onPanel" center>{lent ? 'Has to give you' : 'You have to give'}</Text>
             <BigAmount value={debt.amount} currency={currency} width={width - GUTTER * 2 - 40} most={64} center style={s.amount} />
             <View style={[s.when, late && s.whenLate]}>
@@ -211,7 +218,8 @@ const useStyles = themed((t) => ({
   fill: { flex: 1 },
   who: { alignItems: 'center', gap: 10, marginBottom: 18 },
   settled: { alignItems: 'center', gap: 6, padding: 24, borderRadius: radius.xl, backgroundColor: t.color.goodTint },
-  debt: { alignItems: 'stretch', gap: 6, padding: 20, marginBottom: 10, borderRadius: radius.xl, backgroundColor: t.color.panel },
+  debt: { alignItems: 'stretch', gap: 6, padding: 20, marginBottom: 10 },
+  dawn: { borderRadius: radius.xl },
   amount: { color: t.color.onPanel },
   when: { alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 7, borderRadius: radius.pill, marginBottom: 14, backgroundColor: t.color.panelChip },
   whenLate: { backgroundColor: t.color.badFill },

@@ -7,6 +7,7 @@ import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/src/auth-context';
 import type { CategoryId } from '@/src/categories';
+import { Dawn } from '@/src/glow';
 import { Logo } from '@/src/logo';
 import { CountUp, Press } from '@/src/motion';
 import { Text } from '@/src/text';
@@ -58,6 +59,7 @@ export default function SignIn() {
   return (
     <View style={s.page}>
       <StatusBar style="auto" />
+      <Dawn sparks={16} />
       <ScrollView
         bounces={false}
         showsVerticalScrollIndicator={false}

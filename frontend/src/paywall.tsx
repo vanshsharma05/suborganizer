@@ -10,7 +10,9 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useState } from 'react';
 import { ActivityIndicator, Platform, View } from 'react-native';
 import { PLANS, type PlanId } from './entitlements';
-import { buzz, Press } from './motion';
+import { Dawn } from './glow';
+import { Press } from './motion';
+import { usePopup } from './popup';
 import { usePurchases } from './purchases';
 import { Text } from './text';
 import { radius, themed, useTheme } from './theme';
@@ -63,6 +65,7 @@ function Offer({ want, worth, onClose, onBought }: {
   const s = useStyles();
   const { color } = useTheme();
   const { plans, buy, refresh } = usePurchases();
+  const { done } = usePopup();
   const [chosen, setChosen] = useState<PlanId>('yearly');
   const [busy, setBusy] = useState<'buy' | 'restore' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -79,8 +82,8 @@ function Offer({ want, worth, onClose, onBought }: {
     const result = await buy(plan.id);
     setBusy(null);
     if (result.status === 'purchased') {
-      buzz('success');
       onClose();
+      done('You have Pro', 'star');
       onBought?.();
     } else if (result.status !== 'cancelled') {
       setProblem(result.reason);
@@ -102,16 +105,17 @@ function Offer({ want, worth, onClose, onBought }: {
   return (
     <>
       <View style={s.top}>
+        <Dawn sparks={12} style={s.dawn} />
         {want === 'tips' && worth ? (
           <>
-            <Text tone="soft" center>You could keep</Text>
-            <Text kind="hero" tone="accent" center numberOfLines={1} adjustsFontSizeToFit>{worth}</Text>
-            <Text tone="soft" center>a year with the tips you cannot see yet</Text>
+            <Text tone="onPanel" center>You could keep</Text>
+            <Text kind="hero" tone="onPanel" center numberOfLines={1} adjustsFontSizeToFit>{worth}</Text>
+            <Text tone="onPanel" center>a year with the tips you cannot see yet</Text>
           </>
         ) : (
           <>
-            <Text kind="title" center accessibilityRole="header">{title}</Text>
-            <Text tone="soft" center>{body}</Text>
+            <Text kind="title" tone="onPanel" center accessibilityRole="header">{title}</Text>
+            <Text tone="onPanel" center>{body}</Text>
           </>
         )}
       </View>
@@ -143,7 +147,7 @@ function Offer({ want, worth, onClose, onBought }: {
               <Ionicons
                 name={on ? 'radio-button-on' : 'radio-button-off'}
                 size={24}
-                color={on ? color.accent : color.faint}
+                color={on ? color.ember : color.faint}
               />
               <View style={s.fill}>
                 <Text kind="strong">{PLAN_TEXT[id].title}</Text>
@@ -196,7 +200,8 @@ function Offer({ want, worth, onClose, onBought }: {
 
 const useStyles = themed((t) => ({
   fill: { flex: 1 },
-  top: { gap: 4, paddingHorizontal: 8 },
+  top: { gap: 4, paddingHorizontal: 20, paddingVertical: 28 },
+  dawn: { borderRadius: radius.lg },
   list: { gap: 12, paddingVertical: 4 },
   line: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   plans: { gap: 10 },
@@ -204,7 +209,7 @@ const useStyles = themed((t) => ({
     flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 72, paddingHorizontal: 16,
     borderRadius: radius.md, borderWidth: 1.5, borderColor: t.color.line, backgroundColor: t.color.card,
   },
-  planOn: { borderColor: t.color.accent, backgroundColor: t.color.tint },
+  planOn: { borderColor: t.color.orange, backgroundColor: t.color.emberTint },
   price: { alignItems: 'flex-end' },
   bottom: { flexDirection: 'row' },
 }));

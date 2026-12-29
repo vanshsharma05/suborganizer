@@ -1,6 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import React, { useState } from 'react';
-import { Alert, View } from 'react-native';
+import { View } from 'react-native';
 import { AmountForm } from '@/src/amount-form';
 import type { Income, IncomeInput } from '@/src/api';
 import { shiftISODate } from '@/src/dates';
@@ -9,9 +9,9 @@ import { incomeDates } from '@/src/income';
 import { toTyped } from '@/src/keypad';
 import { dayLabel, ordinal } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
-import { buzz } from '@/src/motion';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
 import { MethodPicker } from '@/src/pickers';
+import { usePopup } from '@/src/popup';
 import { Text } from '@/src/text';
 import { themed } from '@/src/theme';
 import { Chip, Empty, Field, Header, IconButton, Screen, Segmented, useClose } from '@/src/ui';
@@ -51,6 +51,7 @@ function Form({ from }: { from?: Income }) {
   const s = useStyles();
   const close = useClose();
   const { methods, incomes, currency, today, saveIncome, changeIncomeFrom, removeIncome } = useLedger();
+  const { ask, done } = usePopup();
 
   const [typed, setTyped] = useState(() => toTyped(from?.amount ?? 0));
   const [name, setName] = useState(from?.name ?? (incomes.length === 0 ? 'Salary' : ''));
@@ -68,12 +69,12 @@ function Form({ from }: { from?: Income }) {
   const yesterday = shiftISODate(today, -1);
   const repeating = repeats !== 'once';
 
-  const finish = async (work: () => Promise<void>): Promise<void> => {
+  const finish = async (work: () => Promise<void>, said = 'Saved'): Promise<void> => {
     setBusy(true);
     setProblem(null);
     try {
       await work();
-      buzz('success');
+      done(said, said === 'Deleted' ? 'trash' : undefined);
       close();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');
@@ -97,27 +98,32 @@ function Form({ from }: { from?: Income }) {
     if (!from || !came || !next || from.amount === input.amount) return void finish(() => saveIncome(from?.id ?? null, input));
 
     // A raise must not rewrite what was earned last year.
-    Alert.alert('From when?', `Use the new amount from ${dayLabel(next, today)}, or for past ones too?`, [
-      { text: 'Go back', style: 'cancel' },
-      { text: 'All of them', onPress: () => void finish(() => saveIncome(from.id, input)) },
-      { text: `From ${dayLabel(next, today)}`, onPress: () => void finish(() => changeIncomeFrom(from.id, next, input)) },
-    ]);
+    ask({
+      title: 'From when?',
+      body: `Use the new amount from ${dayLabel(next, today)}, or for past ones too?`,
+      icon: 'calendar',
+      stay: 'Go back',
+      answers: [
+        { label: 'All of them', onPress: () => void finish(() => saveIncome(from.id, input)) },
+        { label: `From ${dayLabel(next, today)}`, onPress: () => void finish(() => changeIncomeFrom(from.id, next, input)) },
+      ],
+    });
   };
 
   const remove = (): void => {
     if (!from) return;
     const came = from.repeats !== 'once' && from.starts_on <= today && !from.ended_on;
-    Alert.alert(
-      came ? `Does ${from.name} still come?` : `Delete ${from.name}?`,
-      came ? 'You can stop it from today and keep the past, or delete all of it.' : 'It leaves your totals.',
-      [
-        { text: 'Go back', style: 'cancel' },
-        { text: came ? 'Delete all' : 'Delete', style: 'destructive', onPress: () => void finish(() => removeIncome(from.id)) },
-        ...(came
-          ? [{ text: 'Stop from today', onPress: () => void finish(() => saveIncome(from.id, { ...input, ended_on: shiftISODate(today, 1) })) }]
-          : []),
-      ],
-    );
+    const all = { label: came ? 'Delete all of it' : 'Delete', onPress: () => void finish(() => removeIncome(from.id), 'Deleted') };
+    ask({
+      title: came ? `Does ${from.name} still come?` : `Delete ${from.name}?`,
+      body: came ? 'You can stop it from today and keep the past, or delete all of it.' : 'It leaves your totals.',
+      icon: came ? 'help' : 'trash',
+      danger: !came,
+      stay: came ? 'Go back' : 'Keep it',
+      answers: came
+        ? [all, { label: 'Stop from today', onPress: () => void finish(() => saveIncome(from.id, { ...input, ended_on: shiftISODate(today, 1) }), 'Stopped') }]
+        : [all],
+    });
   };
 
   return (

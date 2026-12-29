@@ -10,6 +10,7 @@ import { arrivals, type Arrival } from './income';
 import { openDebts, type Debt } from './loans';
 import { firstDay, lastDay, monthOf, sum, type Entry } from './month';
 import { upcomingCharges, type Charge } from './upcoming';
+import type { Pocket } from './wallet';
 
 type Convert = (amount: number, currency: string | undefined) => number;
 
@@ -80,16 +81,18 @@ export function monthFlow({ entries, subs, incomes, loans, today, convert }: {
 export type Move =
   | { kind: 'charge'; id: string; on: string; amount: number; charge: Charge }
   | { kind: 'income'; id: string; on: string; amount: number; arrival: Arrival }
-  | { kind: 'debt'; id: string; on: string; amount: number; debt: Debt };
+  | { kind: 'debt'; id: string; on: string; amount: number; debt: Debt }
+  | { kind: 'bill'; id: string; on: string; amount: number; card: string };
 
 /**
  * Everything going out and coming in between two days, soonest first. A debt
  * that is already late sits on today, because that is when to act on it.
  */
-export function nextMoves({ subs, incomes, loans, today, until, convert }: {
+export function nextMoves({ subs, incomes, loans, pockets, today, until, convert }: {
   subs: readonly Subscription[];
   incomes: readonly Income[];
   loans: readonly Loan[];
+  pockets: readonly Pocket[];
   today: string;
   until: string;
   convert: Convert;
@@ -107,6 +110,9 @@ export function nextMoves({ subs, incomes, loans, today, until, convert }: {
       kind: 'debt', id: `d:${debt.direction}:${debt.key}`, on: debt.due! < today ? today : debt.due!, debt,
       amount: debt.direction === 'lent' ? debt.amount : -debt.amount,
     })),
+    ...pockets.flatMap(({ method, now, due }): Move[] => (due && now && due <= until
+      ? [{ kind: 'bill', id: `b:${method.id}`, on: due, amount: -now, card: method.label }]
+      : [])),
   ];
   return moves.sort((a, b) => a.on.localeCompare(b.on));
 }

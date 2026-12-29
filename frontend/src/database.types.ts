@@ -93,6 +93,22 @@ type PaymentMethodRow = {
   balance: number | null;
   /** When they said so. Set by a trigger. */
   balance_at: string | null;
+  /** On a card, the day of the month its bill is due. */
+  due_day: number | null;
+  /** The bank a UPI app or debit card pays from. */
+  bank_id: string | null;
+  created_at: string;
+};
+
+/** Money moved from one place to another. See migrations/20261230_wallet.sql. */
+type TransferRow = {
+  id: string;
+  user_id: string;
+  from_method: string;
+  to_method: string;
+  amount: number;
+  currency: string;
+  moved_on: string;
   created_at: string;
 };
 
@@ -208,7 +224,13 @@ export type Database = {
       payment_methods: {
         Row: PaymentMethodRow;
         Insert: Pick<PaymentMethodRow, 'user_id' | 'label' | 'kind'>;
-        Update: Partial<Pick<PaymentMethodRow, 'balance'>>;
+        Update: Partial<Pick<PaymentMethodRow, 'balance' | 'due_day' | 'bank_id'>>;
+        Relationships: [];
+      };
+      transfers: {
+        Row: TransferRow;
+        Insert: Omit<TransferRow, 'id' | 'created_at'>;
+        Update: never;
         Relationships: [];
       };
       loans: {

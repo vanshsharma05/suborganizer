@@ -11,6 +11,7 @@ import { currentRenewal } from './cycles';
 import { parseISODate, todayISO } from './dates';
 import { openDebts, personKey } from './loans';
 import { TRIAL_WARNING_DAYS, trialDaysLeft } from './trials';
+import type { Pocket } from './wallet';
 
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
@@ -28,6 +29,10 @@ const MOST = 60;
 
 /** How long before money is due back to say so, and again on the day. */
 const LOAN_NOTICE_DAYS = [2, 0];
+
+/** A late card bill costs a fee, so there is time to find the money. */
+const CARD_NOTICE_DAYS = [3, 0];
+
 const DAILY_NOTE_ID = 'daily-note';
 
 /** 9 in the evening, when the day's spending is done but not forgotten. */
@@ -151,17 +156,38 @@ function loanReminders(loans: readonly Loan[], today: string): Reminder[] {
       })));
 }
 
+/** Card bills with something still to pay. */
+function cardReminders(pockets: readonly Pocket[], currency: string): Reminder[] {
+  return pockets.flatMap(({ method, now, due }) => {
+    const day = parseISODate(due);
+    if (!day || !now) return [];
+    return CARD_NOTICE_DAYS.map((days) => ({
+      id: `${PREFIX}card-${method.id}-${days}`,
+      title: `${method.label} bill is due ${inDays(days)}`,
+      body: `You owe about ${fmtMoney(now, currency)}. Tap to mark it as paid.`,
+      at: at9am(subDays(day, days)),
+      url: `/move?to=${encodeURIComponent(method.label)}`,
+    }));
+  });
+}
+
 /** The soonest ones the phone has room for. */
-function remindersFor({ subs, loans }: Reminded, now: Date): Reminder[] {
+function remindersFor({ subs, loans, pockets, currency }: Reminded, now: Date): Reminder[] {
   const today = todayISO();
-  return [...chargeReminders(subs, today, now), ...loanReminders(loans, today)]
+  return [...chargeReminders(subs, today, now), ...loanReminders(loans, today), ...cardReminders(pockets, currency)]
     .filter((r) => isAfter(r.at, now))
     .sort((a, b) => a.at.getTime() - b.at.getTime())
     .slice(0, MOST);
 }
 
 /** What there is to be reminded about. */
-export type Reminded = { subs: readonly Subscription[]; loans: readonly Loan[] };
+export type Reminded = {
+  subs: readonly Subscription[];
+  loans: readonly Loan[];
+  pockets: readonly Pocket[];
+  /** What the pockets are counted in. */
+  currency: string;
+};
 
 /** What was scheduled last, so an unchanged list costs nothing. */
 let scheduled: string | null = null;

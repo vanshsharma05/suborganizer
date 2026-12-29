@@ -47,7 +47,7 @@ frontend/
     cash-flow.ts       left to spend, and what happens next
     loans.ts           who owes what, and how a part payment is split
     income.ts          when a salary or other income arrives
-    wallet.ts          what is in cash and in the bank now
+    wallet.ts          what is in cash and each bank, and owed on each card
     cycles.ts          when a subscription is next paid
     savings.ts         the savings tips
     entitlements.ts    what is free and what is Pro

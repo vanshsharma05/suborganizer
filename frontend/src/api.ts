@@ -4,7 +4,7 @@ import { advanceRenewal, anchorDayOf, currentRenewal } from './cycles';
 import type { Database } from './database.types';
 import { addDaysISO, todayISO } from './dates';
 import { SUBSCRIPTION_ID } from './entitlements';
-import type { MethodKind, PaymentMethod } from './payment-methods';
+import type { MethodKind, MethodPatch, PaymentMethod } from './payment-methods';
 import { describeError, supabase } from './supabase';
 
 /** What the table itself accepts, as opposed to what callers hand us. */
@@ -446,7 +446,7 @@ export async function deleteBudget(category: string): Promise<void> {
 export async function listPaymentMethods(): Promise<PaymentMethod[]> {
   const { data, error } = await supabase
     .from('payment_methods')
-    .select('id, label, kind, balance, balance_at')
+    .select('id, label, kind, balance, balance_at, due_day, bank_id')
     .order('created_at')
     .order('id');
   if (error) throw new Error(describeError(error, 'Could not load your wallet.'));
@@ -466,15 +466,61 @@ export async function addPaymentMethods(
   if (error) throw new Error(describeError(error, 'Could not save that.'));
 }
 
-/** Says how much is in one right now. Null stops keeping count of it. */
-export async function setMethodBalance(id: string, balance: number | null): Promise<void> {
-  const { error } = await supabase.from('payment_methods').update({ balance }).eq('id', id);
+/** Says how much is in one right now, when a card is due, or which bank pays. */
+export async function updatePaymentMethod(id: string, patch: MethodPatch): Promise<void> {
+  const { error } = await supabase.from('payment_methods').update(patch).eq('id', id);
   if (error) throw new Error(describeError(error, 'Could not save that.'));
 }
 
 export async function deletePaymentMethod(id: string): Promise<void> {
   const { error } = await supabase.from('payment_methods').delete().eq('id', id);
   if (error) throw new Error(describeError(error, 'Could not remove that.'));
+}
+
+// ------------------------------------------------------------- money moved --
+
+/** Between two of someone's own places. Never spending. */
+export type Transfer = {
+  id: string;
+  from_method: string;
+  to_method: string;
+  amount: number;
+  currency: string;
+  /** `YYYY-MM-DD`. */
+  moved_on: string;
+  created_at: string;
+};
+
+export type TransferInput = Omit<Transfer, 'id' | 'created_at'>;
+
+const TRANSFER_COLUMNS = 'id, from_method, to_method, amount, currency, moved_on, created_at';
+
+export async function listTransfers(since: string): Promise<Transfer[]> {
+  const { data, error } = await supabase
+    .from('transfers')
+    .select(TRANSFER_COLUMNS)
+    .gte('moved_on', since)
+    .order('moved_on', { ascending: false })
+    .order('created_at', { ascending: false })
+    .limit(1000);
+  if (error) throw new Error(describeError(error, 'Could not load the money you moved.'));
+  return data.map((t) => ({ ...t, amount: Number(t.amount) }));
+}
+
+export async function createTransfer(input: TransferInput): Promise<Transfer> {
+  const user_id = await currentUserId();
+  const { data, error } = await supabase
+    .from('transfers')
+    .insert({ ...input, user_id })
+    .select(TRANSFER_COLUMNS)
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+  return { ...data, amount: Number(data.amount) };
+}
+
+export async function deleteTransfer(id: string): Promise<void> {
+  const { error } = await supabase.from('transfers').delete().eq('id', id);
+  if (error) throw new Error(describeError(error, 'Could not undo that.'));
 }
 
 // -------------------------------------------------------- lent and borrowed --

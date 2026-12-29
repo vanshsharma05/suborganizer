@@ -15,6 +15,7 @@ import { monthFlow, nextMoves, type MonthFlow } from '@/src/cash-flow';
 import { MiniBars } from '@/src/charts';
 import { shiftISODate } from '@/src/dates';
 import { EntryRow } from '@/src/entry-row';
+import { Dawn } from '@/src/glow';
 import { arrivals } from '@/src/income';
 import { monthName, ordinal } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
@@ -24,6 +25,7 @@ import { BigAmount, fitAmount, Press, Skeleton } from '@/src/motion';
 import { MoveRow } from '@/src/move-row';
 import { getNotifPermission, requestNotifPermission, rescheduleReminders } from '@/src/notifications';
 import { SERVICES } from '@/src/services';
+import { Pouch } from '@/src/pouch';
 import { Text } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
 import {
@@ -31,11 +33,11 @@ import {
 } from '@/src/ui';
 import { needsAnswer, whenLabel, type Charge } from '@/src/upcoming';
 import { useSavings } from '@/src/use-savings';
-import { holdsMoney, pockets } from '@/src/wallet';
 
 /** How far ahead "Next" looks. A month always includes the next salary. */
 const DAYS_AHEAD = 31;
 const SHOWN_MOVES = 4;
+const SHOWN_CARDS = 4;
 
 export default function Home() {
   const s = useStyles();
@@ -84,6 +86,7 @@ export default function Home() {
       >
         <View style={[s.panel, { paddingTop: insets.top + 14 }]}>
           <View style={s.above} />
+          <Dawn sparks={14} style={s.dawn} />
           <View style={s.top}>
             <Text tone="onPanel" style={s.hello} accessibilityRole="header">
               Hi {user?.name},{'\n'}{fresh ? 'let us set up your month' : 'here is your month'}
@@ -233,12 +236,23 @@ function Explained({ open, onClose, flow, main }: {
 
 // ------------------------------------------------------------------ tiles --
 
+function WalletCard() {
+  const router = useRouter();
+  const { width } = useWindowDimensions();
+  const { pockets } = useLedger();
+  return (
+    <Press onPress={() => router.push('/wallet')} scale={0.985} label="Your wallet" testID="home-wallet">
+      <Pouch all={pockets} width={width - GUTTER * 2} most={SHOWN_CARDS} />
+    </Press>
+  );
+}
+
 function Tiles() {
   const s = useStyles();
   const { color } = useTheme();
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const { loans, incomes, methods, expenses, subs, changes, today, money, convert } = useLedger();
+  const { loans, incomes, today, money, convert } = useLedger();
 
   const lent = useMemo(() => openDebts(loans, 'lent', today, convert), [loans, today, convert]);
   const borrowed = useMemo(() => openDebts(loans, 'borrowed', today, convert), [loans, today, convert]);
@@ -256,14 +270,9 @@ function Tiles() {
   const room = (width - GUTTER * 2 - 10) / 2 - 32;
   const fit = (amount: string) => ({ fontSize: fitAmount(amount, room, 32) });
 
-  const held = useMemo(
-    () => pockets(methods, { expenses, subs, changes, loans, incomes, today, convert })
-      .filter((p) => holdsMoney(p.method) && p.now !== null),
-    [methods, expenses, subs, changes, loans, incomes, today, convert],
-  );
-
   return (
     <View style={s.tiles}>
+      <WalletCard />
       <View style={s.pair}>
         <Press
           onPress={() => (debts.length > 0 ? router.navigate('/people') : router.push('/lend'))}
@@ -296,18 +305,6 @@ function Tiles() {
             : <Text kind="small" tone="muted">Add it once and it repeats by itself</Text>}
         </Press>
       </View>
-      <Press onPress={() => router.push('/wallet')} style={s.wallet} testID="home-wallet">
-        <View style={s.round}><Ionicons name="wallet" size={22} color={color.accent} /></View>
-        <View style={s.fill}>
-          <Text kind="strong">In your wallet</Text>
-          <Text kind="small" tone="muted" numberOfLines={1}>
-            {held.length > 0 ? held.map((p) => p.method.label).join(', ') : 'Say how much you have in cash and bank'}
-          </Text>
-        </View>
-        {held.length > 0
-          ? <Text kind="heading" tabular>{money(held.reduce((n, p) => n + p.now!, 0))}</Text>
-          : <Ionicons name="chevron-forward" size={20} color={color.faint} />}
-      </Press>
     </View>
   );
 }
@@ -319,12 +316,12 @@ function Next({ skip }: {
   /** Already being asked about above. */
   skip?: string;
 }) {
-  const { subs, incomes, loans, today, convert } = useLedger();
+  const { subs, incomes, loans, pockets, today, convert } = useLedger();
   const [all, setAll] = useState(false);
   const moves = useMemo(
-    () => nextMoves({ subs, incomes, loans, today, until: shiftISODate(today, DAYS_AHEAD), convert })
+    () => nextMoves({ subs, incomes, loans, pockets, today, until: shiftISODate(today, DAYS_AHEAD), convert })
       .filter((m) => m.kind !== 'charge' || m.charge.sub.id !== skip),
-    [subs, incomes, loans, today, convert, skip],
+    [subs, incomes, loans, pockets, today, convert, skip],
   );
   if (moves.length === 0) return null;
 
@@ -462,14 +459,14 @@ function SavingsCard() {
 /** Asked once there is something to be reminded about, never at launch. */
 function ReminderOffer() {
   const s = useStyles();
-  const { subs, loans } = useLedger();
+  const { subs, loans, pockets, currency } = useLedger();
   const [offered, setOffered] = useState(false);
 
   useEffect(() => {
     void getNotifPermission().then((p) => setOffered(p === 'askable'));
   }, []);
 
-  if (!offered || !(loans.some((l) => l.due_on) || subs.some((x) => x.status === 'active'))) return null;
+  if (!offered || !(loans.some((l) => l.due_on) || subs.some((x) => x.status === 'active') || pockets.some((p) => p.due))) return null;
   return (
     <Card style={s.question}>
       <View>
@@ -482,7 +479,7 @@ function ReminderOffer() {
         icon="notifications"
         onPress={() => void requestNotifPermission().then((p) => {
           setOffered(p === 'askable');
-          if (p === 'granted') void rescheduleReminders({ subs, loans });
+          if (p === 'granted') void rescheduleReminders({ subs, loans, pockets, currency });
         })}
         testID="home-reminders"
       />
@@ -523,6 +520,7 @@ function FirstTime() {
         <Text tone="soft">Add your salary or pocket money once. From then on you see what is left to spend, every day.</Text>
         <Button label="Add my income" onPress={() => router.push('/income')} testID="start-income" />
       </Card>
+      <WalletCard />
     </>
   );
 }
@@ -531,11 +529,11 @@ function Loading() {
   const s = useStyles();
   return (
     <View style={s.tiles} accessibilityLabel="Loading">
+      <Skeleton height={310} round={radius.xl} />
       <View style={s.pair}>
         <Skeleton height={158} round={radius.lg} style={s.fill} />
         <Skeleton height={158} round={radius.lg} style={s.fill} />
       </View>
-      <Skeleton height={78} round={radius.lg} />
       <Skeleton height={220} round={radius.lg} />
     </View>
   );
@@ -548,9 +546,9 @@ const useStyles = themed((t) => ({
   scroll: { flexGrow: 1 },
 
   panel: {
-    paddingHorizontal: GUTTER, paddingBottom: 44, backgroundColor: t.color.panel,
-    borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl,
+    paddingHorizontal: GUTTER, paddingBottom: 44, borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl,
   },
+  dawn: { borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl },
   // An iPhone lets a page be pulled past its ends. These carry the colours on.
   above: { position: 'absolute', left: 0, right: 0, bottom: '90%', height: 1000, backgroundColor: t.color.panel },
   below: { position: 'absolute', left: 0, right: 0, top: '90%', height: 1000, backgroundColor: t.color.page },
@@ -586,10 +584,6 @@ const useStyles = themed((t) => ({
   round: {
     width: 46, height: 46, borderRadius: 23, alignItems: 'center', justifyContent: 'center',
     backgroundColor: t.color.tint,
-  },
-  wallet: {
-    flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: radius.lg,
-    backgroundColor: t.color.card,
   },
   lines: { paddingVertical: 8 },
   lineRow: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 46 },

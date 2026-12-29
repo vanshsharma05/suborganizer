@@ -4,7 +4,7 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { Budget, Expense, Income, Loan, PriceChange, Subscription } from './api';
+import type { Budget, Expense, Income, Loan, PriceChange, Subscription, Transfer } from './api';
 import type { PaymentMethod } from './payment-methods';
 
 const KEY = 'ledger.snapshot.v1';
@@ -19,12 +19,13 @@ export type LedgerData = {
   expenses: Expense[];
   budgets: Budget[];
   methods: PaymentMethod[];
+  transfers: Transfer[];
   loans: Loan[];
   incomes: Income[];
 };
 
 export const EMPTY_LEDGER: LedgerData = {
-  subs: [], changes: [], expenses: [], budgets: [], methods: [], loans: [], incomes: [],
+  subs: [], changes: [], expenses: [], budgets: [], methods: [], transfers: [], loans: [], incomes: [],
 };
 
 /** Null when there is nothing saved for this person, or it cannot be read. */

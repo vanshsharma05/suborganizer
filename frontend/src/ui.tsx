@@ -2,6 +2,7 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
@@ -19,7 +20,7 @@ import { personKey } from './loans';
 import { Press } from './motion';
 import { serviceNamed } from './services';
 import { FONT, MAX_FONT_SCALE, Text } from './text';
-import { GUTTER, motion, NAV, radius, themed, useTheme } from './theme';
+import { GRADIENTS, GUTTER, motion, NAV, radius, themed, useTheme } from './theme';
 
 export type Icon = keyof typeof Ionicons.glyphMap;
 
@@ -147,8 +148,8 @@ export function SectionTitle({ title, action, onAction }: {
 export function Button({ label, onPress, look = 'filled', icon, busy, disabled, style, testID }: {
   label: string;
   onPress: () => void;
-  /** `night` and `white` are for the dark areas. */
-  look?: 'filled' | 'soft' | 'plain' | 'danger' | 'night' | 'white';
+  /** `danger` leads to something red, `bad` does it. `night` is for the dark areas. */
+  look?: 'filled' | 'soft' | 'plain' | 'danger' | 'bad' | 'night';
   icon?: Icon;
   busy?: boolean;
   disabled?: boolean;
@@ -158,23 +159,24 @@ export function Button({ label, onPress, look = 'filled', icon, busy, disabled, 
   const s = useStyles();
   const { color } = useTheme();
   const [fill, ink] = {
-    filled: [color.fill, color.onFill],
+    filled: ['transparent', color.onOrange],
     soft: [color.tint, color.accent],
     plain: ['transparent', color.ink],
     danger: [color.badTint, color.bad],
+    bad: [color.badFill, '#FFFFFF'],
     night: [color.nightRaised, color.onNight],
-    white: ['#FFFFFF', '#0F0E14'],
   }[look];
 
   return (
     <Press
       onPress={onPress}
-      haptic={look === 'filled' || look === 'white' ? 'press' : undefined}
+      haptic={look === 'filled' ? 'press' : undefined}
       disabled={disabled || busy}
       style={[s.button, { backgroundColor: fill }, style]}
       label={label}
       testID={testID}
     >
+      {look === 'filled' && <LinearGradient colors={GRADIENTS.orange} style={styles.glow} />}
       {busy ? (
         <ActivityIndicator color={ink} />
       ) : (
@@ -598,6 +600,7 @@ export function Sheet({ open, onClose, title, children }: {
 const styles = StyleSheet.create({
   tile: { alignItems: 'center', justifyContent: 'center' },
   brand: { backgroundColor: '#FFFFFF', borderWidth: 1 },
+  glow: { ...StyleSheet.absoluteFillObject, borderRadius: radius.pill },
 });
 
 const useStyles = themed((t) => ({
@@ -641,7 +644,7 @@ const useStyles = themed((t) => ({
   },
   segment: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
   track: { width: 54, height: 32, borderRadius: 16, padding: 3, backgroundColor: t.color.line },
-  trackOn: { backgroundColor: t.color.violet },
+  trackOn: { backgroundColor: t.color.orange },
   knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#FFFFFF' },
 
   card: { backgroundColor: t.color.card, borderRadius: radius.lg, padding: 18 },

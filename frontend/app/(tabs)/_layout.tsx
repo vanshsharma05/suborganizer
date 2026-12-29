@@ -14,7 +14,7 @@ import { useLedger } from '@/src/ledger';
 import { Press } from '@/src/motion';
 import { rescheduleReminders } from '@/src/notifications';
 import { FONT } from '@/src/text';
-import { motion, NAV, themed, useTheme } from '@/src/theme';
+import { GRADIENTS, motion, NAV, themed, useTheme } from '@/src/theme';
 
 const TABS = [
   { name: 'home', label: 'Home', icon: 'home' },
@@ -34,16 +34,16 @@ export default function TabsLayout() {
 
 /** Keeps reminders matching the lists, and opens the right screen from one. */
 function useReminders(): void {
-  const { subs, loans, ready } = useLedger();
+  const { subs, loans, pockets, currency, ready } = useLedger();
   const router = useRouter();
   const tapped = Notifications.useLastNotificationResponse();
 
   useEffect(() => {
     if (!ready) return;
     // Twenty or so calls to the phone, kept clear of anything still moving.
-    const task = InteractionManager.runAfterInteractions(() => void rescheduleReminders({ subs, loans }));
+    const task = InteractionManager.runAfterInteractions(() => void rescheduleReminders({ subs, loans, pockets, currency }));
     return () => task.cancel();
-  }, [subs, loans, ready]);
+  }, [subs, loans, pockets, currency, ready]);
 
   useEffect(() => {
     const url = tapped?.notification.request.content.data?.url;
@@ -109,6 +109,7 @@ function Bar({ state, navigation }: BottomTabBarProps) {
           style={s.add}
           testID="tab-add"
         >
+          <LinearGradient colors={GRADIENTS.orange} style={s.addGlow} />
           <Animated.View style={turn}><Ionicons name="add" size={32} color="#0F0E14" /></Animated.View>
         </Press>
         {TABS.slice(2).map(tab)}
@@ -163,6 +164,6 @@ const useStyles = themed((t) => ({
   label: { fontFamily: FONT, fontSize: 14, fontWeight: '600' },
   add: {
     width: 56, height: 56, borderRadius: 28, marginHorizontal: 6, alignItems: 'center', justifyContent: 'center',
-    backgroundColor: '#CFC8F6',
   },
+  addGlow: { ...StyleSheet.absoluteFillObject, borderRadius: 28 },
 }));

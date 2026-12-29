@@ -20,10 +20,20 @@ export type PaymentMethod = {
   id: string;
   label: string;
   kind: MethodKind;
-  /** What its owner said was in it, and when. Null until they do. */
+  /**
+   * What its owner said was in it, and when. Null until they do. On a credit
+   * card it is what they owe.
+   */
   balance: number | null;
   balance_at: string | null;
+  /** The day of the month a card's bill is due. */
+  due_day: number | null;
+  /** The bank a UPI app or debit card pays from. */
+  bank_id: string | null;
 };
+
+/** What can be changed about one after it was added. */
+export type MethodPatch = Partial<Pick<PaymentMethod, 'balance' | 'due_day' | 'bank_id'>>;
 
 /** What everyone starts with. */
 export const STARTER_METHODS: readonly Pick<PaymentMethod, 'label' | 'kind'>[] = [

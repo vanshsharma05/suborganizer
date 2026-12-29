@@ -2,20 +2,22 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
-import { Alert, Keyboard, KeyboardAvoidingView, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Loan } from '@/src/api';
 import { advanceRenewal } from '@/src/cycles';
 import { shiftISODate } from '@/src/dates';
 import { DateSheet } from '@/src/date-sheet';
+import { Dawn } from '@/src/glow';
 import { amountText, Keypad, toTyped } from '@/src/keypad';
 import { dayLabel, longDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { personKey } from '@/src/loans';
-import { buzz, Press } from '@/src/motion';
+import { Press } from '@/src/motion';
 import { getNotifPermission, requestNotifPermission } from '@/src/notifications';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
+import { usePopup } from '@/src/popup';
 import { FONT, MAX_FONT_SCALE, Text } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
 import { Button, Empty, Header, IconButton, Notice, Screen, useClose } from '@/src/ui';
@@ -59,6 +61,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
   const short = useWindowDimensions().height < 740;
   const close = useClose();
   const { loans, methods, currency, today, saveLoan, removeLoan } = useLedger();
+  const { ask, done } = usePopup();
   const lent = direction === 'lent';
 
   const [name, setName] = useState(from?.person ?? person ?? '');
@@ -92,7 +95,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
       await saveLoan(from?.id ?? null, {
         person: name.trim(), direction, amount, currency: unit, given_on: given, due_on: due, payment_method: method,
       });
-      buzz('success');
+      done('Saved');
       close();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');
@@ -110,17 +113,22 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
 
   const remove = (): void => {
     if (!from) return;
-    Alert.alert(`Delete ${amountText(typed, unit)}?`, 'It disappears along with anything already paid back.', [
-      { text: 'Keep it', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
+    ask({
+      title: `Delete ${amountText(typed, unit)}?`,
+      body: 'It disappears along with anything already paid back.',
+      icon: 'trash',
+      danger: true,
+      stay: 'Keep it',
+      answers: [{
+        label: 'Delete',
         onPress: () => {
-          removeLoan(from.id).then(close, (e: unknown) =>
-            setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
+          removeLoan(from.id).then(() => {
+            done('Deleted', 'trash');
+            close();
+          }, (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
         },
-      },
-    ]);
+      }],
+    });
   };
 
   const word = (text: string) => text.split(' ').map((w, i) => (
@@ -155,6 +163,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
   return (
     <View style={s.page}>
       <StatusBar style="auto" />
+      <Dawn style={s.dawn} />
       <Header
         title={from ? 'Change it' : lent ? 'I lent money' : 'I borrowed money'}
         close="close"
@@ -234,7 +243,6 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
           </Animated.View>
           <Button
             label={step === 'when' ? 'Save' : 'Next'}
-            look="white"
             onPress={next}
             busy={busy}
             disabled={(step === 'who' && name.trim() === '') || (step === 'amount' && !(amount > 0))}
@@ -318,6 +326,8 @@ const useStyles = themed((t) => ({
   fill: { flex: 1 },
   shrink: { maxWidth: '100%' },
   page: { flex: 1, backgroundColor: t.color.panel },
+  // Its light rises from behind the dark panel rather than being lost under it.
+  dawn: { bottom: '34%' },
   scroll: { flexGrow: 1, justifyContent: 'center', paddingHorizontal: GUTTER, paddingVertical: 12, gap: 14 },
   sentence: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 9, rowGap: 10 },
   word: { fontSize: 35, lineHeight: 44, fontWeight: '500', letterSpacing: -1.2 },

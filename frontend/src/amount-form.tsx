@@ -1,5 +1,5 @@
 /**
- * The frame around "I spent" and "I got": the amount large on a lilac panel,
+ * The frame around "I spent" and "I got": the amount large on a warm panel,
  * the questions in the middle, and the keys and the save button always in reach.
  */
 
@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, Platform, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Dawn } from './glow';
 import { amountText, Keypad } from './keypad';
 import { fitAmount } from './motion';
 import { Text } from './text';
@@ -35,6 +36,7 @@ export function AmountForm({ title, right, typed, onType, unit, problem, saveLab
   return (
     <View style={s.page}>
       <View style={s.panel}>
+        <Dawn style={s.dawn} />
         <Header title={title} close="close" right={right} />
         <Popping on={typed}>
           <Text
@@ -94,9 +96,9 @@ const useStyles = themed((t) => ({
   fill: { flex: 1 },
   page: { flex: 1, backgroundColor: t.color.page },
   panel: {
-    paddingBottom: 18, backgroundColor: t.color.panel,
-    borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl,
+    paddingBottom: 18, borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl,
   },
+  dawn: { borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl },
   amount: { fontWeight: '800', letterSpacing: -3, lineHeight: 80, paddingHorizontal: GUTTER },
   empty: { opacity: 0.45 },
   body: { paddingHorizontal: GUTTER, paddingTop: 18, paddingBottom: 24, gap: 14 },

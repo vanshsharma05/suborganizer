@@ -2,12 +2,13 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, AppState, Linking, Platform, View } from 'react-native';
-import { deleteAccount, listExpenses, updatePrimaryCurrency } from '@/src/api';
+import { AppState, Linking, Platform, View } from 'react-native';
+import { deleteAccount, listExpenses, listTransfers, updatePrimaryCurrency } from '@/src/api';
 import { useAuth } from '@/src/auth-context';
 import { WHOLE_MONTH } from '@/src/budget';
 import { CURRENCIES } from '@/src/currency';
 import { toCSV } from '@/src/export-data';
+import { Dawn } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
 import { Press } from '@/src/motion';
 import {
@@ -16,6 +17,7 @@ import {
 } from '@/src/notifications';
 import { Paywall } from '@/src/paywall';
 import { PickRow } from '@/src/pickers';
+import { usePopup } from '@/src/popup';
 import { usePurchases } from '@/src/purchases';
 import { shareCsv } from '@/src/share-files';
 import { Text } from '@/src/text';
@@ -46,6 +48,7 @@ export default function Profile() {
   const router = useRouter();
   const { user, logout, refreshUser } = useAuth();
   const { subs, methods, budgets, incomes, loans, currency, money, convert } = useLedger();
+  const { ask } = usePopup();
   const { pro, canSell, refresh } = usePurchases();
   const [paying, setPaying] = useState(false);
   const [working, setWorking] = useState<'currency' | 'export' | 'restore' | 'delete' | null>(null);
@@ -74,45 +77,57 @@ export default function Profile() {
   });
 
   const download = (): Promise<void> => run('export', async () => {
-    await shareCsv(toCSV({ subs, incomes, loans, expenses: await listExpenses(EVERYTHING) }), 'SubOrganizer data');
+    const [expenses, transfers] = await Promise.all([listExpenses(EVERYTHING), listTransfers(EVERYTHING)]);
+    await shareCsv(toCSV({ subs, incomes, loans, expenses, transfers }), 'SubOrganizer data');
   });
 
   const restore = (): Promise<void> => run('restore', async () => {
     const { asked, active } = await refresh();
     if (!asked) throw new Error(`Could not reach ${STORE_NAME}. Check your connection and try again.`);
-    Alert.alert(
-      active ? 'Pro is back' : 'Nothing to restore',
-      active ? 'Everything in Pro is open again.' : `There is no Pro subscription on this ${IOS ? 'Apple' : 'Google'} account. If that is wrong, email ${SUPPORT_EMAIL}.`,
-    );
+    ask({
+      title: active ? 'Pro is back' : 'Nothing to restore',
+      body: active ? 'Everything in Pro is open again.' : `There is no Pro subscription on this ${IOS ? 'Apple' : 'Google'} account. If that is wrong, email ${SUPPORT_EMAIL}.`,
+      icon: active ? 'checkmark' : 'search',
+      stay: 'OK',
+    });
   });
 
   const signOut = (): void => {
-    Alert.alert('Sign out?', 'Everything stays in your account for when you come back.', [
-      { text: 'Stay', style: 'cancel' },
-      { text: 'Sign out', style: 'destructive', onPress: () => void logout() },
-    ]);
+    ask({
+      title: 'Sign out?',
+      body: 'Everything stays in your account for when you come back.',
+      icon: 'log-out',
+      stay: 'Stay',
+      answers: [{ label: 'Sign out', onPress: () => void logout() }],
+    });
   };
 
   /** Two questions, so the tap that deletes is never one made out of habit. */
   const askDelete = (): void => {
-    Alert.alert('Delete your account?', `Everything saved for ${user?.email ?? 'this account'} is deleted straight away.`, [
-      { text: 'Keep my account', style: 'cancel' },
-      {
-        text: 'Continue',
-        style: 'destructive',
-        onPress: () => Alert.alert('This cannot be undone', 'Nobody can bring it back afterwards.', [
-          { text: 'Keep my account', style: 'cancel' },
-          {
-            text: 'Delete everything',
-            style: 'destructive',
+    ask({
+      title: 'Delete your account?',
+      body: `Everything saved for ${user?.email ?? 'this account'} is deleted straight away.`,
+      icon: 'person-remove',
+      danger: true,
+      stay: 'Keep my account',
+      answers: [{
+        label: 'Continue',
+        onPress: () => ask({
+          title: 'This cannot be undone',
+          body: 'Nobody can bring it back afterwards.',
+          icon: 'trash',
+          danger: true,
+          stay: 'Keep my account',
+          answers: [{
+            label: 'Delete everything',
             onPress: () => void run('delete', async () => {
               await deleteAccount();
               await logout();
             }),
-          },
-        ]),
-      },
-    ]);
+          }],
+        }),
+      }],
+    });
   };
 
   return (
@@ -130,6 +145,7 @@ export default function Profile() {
 
       {!pro && canSell && (
         <Press onPress={() => setPaying(true)} haptic="press" scale={0.98} style={s.offer} testID="profile-pro">
+          <Dawn style={s.dawn} />
           <View style={s.fill}>
             <Text kind="heading" tone="onPanel">Get Pro</Text>
             <Text kind="label" tone="onPanel">Every way to save, PDF reports and a full year of history.</Text>
@@ -193,7 +209,7 @@ export default function Profile() {
 
 function Reminders() {
   const s = useStyles();
-  const { subs, loans } = useLedger();
+  const { subs, loans, pockets, currency } = useLedger();
   const [permission, setPermission] = useState<NotifPermission>('askable');
   const [daily, setDaily] = useState(false);
 
@@ -218,7 +234,7 @@ function Reminders() {
     }
     const answer = await requestNotifPermission();
     setPermission(answer);
-    if (answer === 'granted') void rescheduleReminders({ subs, loans });
+    if (answer === 'granted') void rescheduleReminders({ subs, loans, pockets, currency });
     return answer === 'granted';
   };
 
@@ -257,8 +273,8 @@ const useStyles = themed((t) => ({
   pro: { borderRadius: radius.pill, backgroundColor: t.color.tint, paddingHorizontal: 14, paddingVertical: 7 },
   offer: {
     flexDirection: 'row', alignItems: 'center', gap: 12, padding: 20, borderRadius: radius.lg,
-    backgroundColor: t.color.panel,
   },
+  dawn: { borderRadius: radius.lg },
   list: { paddingVertical: 4 },
   setting: { gap: 10, marginTop: 18 },
   leave: { gap: 10, marginTop: 28 },

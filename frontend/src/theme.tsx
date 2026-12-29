@@ -1,8 +1,9 @@
 /**
  * Colours, spacing and shape, in light and dark.
  *
- * Lilac for the panels that hold the main number, near-black for buttons and
- * the bar at the bottom, white cards on a pale page. Text sizes start at 14 and
+ * Lilac warming to orange, like early morning, for the panels that hold the
+ * main number. Orange for the one thing to press. Near-black for the bar at the
+ * bottom, white cards on a pale page. Text sizes start at 14 and
  * body text at 17, because the people using this are 15 to 60 and beyond.
  *
  * Styles are built per theme: `const useStyles = themed((t) => ({ ... }))`.
@@ -36,7 +37,13 @@ const light = {
   /** Violet as text or an icon, on a page, card or tint. */
   accent: '#4A3BB0',
   tint: '#E9E6FB',
-  /** Filled buttons. */
+  /** Main buttons and whatever is picked out in a chart. Dark text goes on it. */
+  orange: '#FF7A3D',
+  onOrange: '#0F0E14',
+  /** Orange as an icon, on a page, card or its own tint. */
+  ember: '#C2410C',
+  emberTint: '#FFE8DB',
+  /** Chosen chips, and avatars. */
   fill: '#0F0E14',
   onFill: '#FFFFFF',
   /** The dark areas: the bar at the bottom, the band on Home, the lending panel. */
@@ -73,6 +80,10 @@ const dark: Palette = {
   violet: '#8B7CEB',
   accent: '#BDB3F8',
   tint: '#2D2748',
+  orange: '#FF8A4F',
+  onOrange: '#0F0E14',
+  ember: '#FFA071',
+  emberTint: '#3D251B',
   fill: '#CFC8F6',
   onFill: '#0F0E14',
   night: '#08070B',
@@ -89,6 +100,17 @@ const dark: Palette = {
   badTint: '#3F2021',
   scrim: 'rgba(0,0,0,0.66)',
 };
+
+/** Two or three colours that run into each other, darkest or warmest last. */
+export const GRADIENTS = {
+  /** Buttons, the round one in the bar included. */
+  orange: ['#FFA163', '#FF6F30'],
+  /** The panel behind the main number. */
+  dawn: { light: ['#CFC8F6', '#DCC9EE', '#FFC4A0'], dark: ['#372E63', '#45306A', '#8A4129'] },
+  /** The front of the wallet. */
+  leather: ['#3A3350', '#1C1827'],
+  bad: ['#D6453B', '#A81D16'],
+} as const;
 
 /** Springs, by what is moving. Every animation in the app uses one of these. */
 export const motion = {
