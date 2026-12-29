@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PriceChange, Subscription } from './api';
-import { findPriceRises, totalAnnualIncrease } from './price-watch';
+import { findPriceRises } from './price-watch';
 
 function sub(over: Partial<Subscription> = {}): Subscription {
   return {
@@ -32,8 +32,8 @@ describe('findPriceRises', () => {
   /**
    * The one that used to produce a headline number out of nothing.
    *
-   * A USD receipt misread by the Gmail scan, then corrected by the user, moves
-   * amount and currency in a single edit. Subtracting 9.99 from 799 and calling
+   * A price typed in dollars, then corrected to rupees, moves amount and
+   * currency in a single edit. Subtracting 9.99 from 799 and calling
    * the result a 7898% rise is not a rounding error — it is the app being
    * confidently wrong about money on the screen it sells.
    */
@@ -133,22 +133,5 @@ describe('findPriceRises', () => {
     ];
 
     expect(findPriceRises(changes, subs).map((r) => r.sub.id)).toEqual(['big', 'small']);
-  });
-});
-
-describe('totalAnnualIncrease', () => {
-  it('sums the annual impact', () => {
-    const subs = [sub({ id: 'a' }), sub({ id: 'b' })];
-    const changes = [
-      change({ id: 'c1', subscription_id: 'a', old_amount: 100, new_amount: 110 }),
-      change({ id: 'c2', subscription_id: 'b', old_amount: 200, new_amount: 230 }),
-    ];
-
-    // (10 + 30) * 12
-    expect(totalAnnualIncrease(findPriceRises(changes, subs))).toBe(480);
-  });
-
-  it('is zero for no rises', () => {
-    expect(totalAnnualIncrease([])).toBe(0);
   });
 });

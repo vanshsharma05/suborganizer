@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ageOf, dueForReview, forget, isDormant, isDue, prune, record,
+  ageOf, dueForReview, isDormant, isDue, prune, record,
   REVIEW_EVERY_DAYS, UNUSED_AFTER_DAYS, unusedFor, type UsageLog,
 } from './usage';
 
@@ -28,18 +28,6 @@ describe('record', () => {
   it('leaves other subscriptions alone', () => {
     const log = record({ b: { on: daysAgo(4), used: true } }, 'a', true, TODAY);
     expect(Object.keys(log).sort()).toEqual(['a', 'b']);
-  });
-});
-
-describe('forget', () => {
-  it('removes one answer and keeps the rest', () => {
-    const log: UsageLog = { a: { on: daysAgo(1), used: true }, b: { on: daysAgo(2), used: false } };
-    expect(forget(log, 'a')).toEqual({ b: { on: daysAgo(2), used: false } });
-  });
-
-  it('forgetting something never answered is a no-op', () => {
-    const log: UsageLog = { a: { on: daysAgo(1), used: true } };
-    expect(forget(log, 'nope')).toEqual(log);
   });
 });
 

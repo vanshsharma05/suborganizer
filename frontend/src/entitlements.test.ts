@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Subscription } from './api';
 import {
-  GRACE_MS, isActive, lockedCount, lockedValue, revealAudit,
+  GRACE_MS, isActive, lockedValue, revealAudit,
 } from './entitlements';
-import type { Saving, SavingConfidence } from './savings';
+import type { Saving } from './savings';
 
 function sub(over: Partial<Subscription> = {}): Subscription {
   return {
@@ -19,18 +19,8 @@ function sub(over: Partial<Subscription> = {}): Subscription {
   } as Subscription;
 }
 
-function saving(id: string, annualSaving: number, confidence: SavingConfidence = 'likely'): Saving {
-  return {
-    id,
-    kind: 'annual-switch',
-    sub: sub({ id }),
-    annualSaving,
-    currency: 'INR',
-    title: 'Switch to annual billing',
-    detail: `Saves ${annualSaving} a year.`,
-    action: 'Change the plan.',
-    confidence,
-  };
+function saving(id: string, annual: number, certain = false): Saving {
+  return { id, kind: 'overlap', sub: sub({ id }), annual, title: '', detail: '', certain };
 }
 
 describe('isActive', () => {
@@ -85,7 +75,7 @@ describe('revealAudit', () => {
   it('keeps locked findings in the list rather than dropping them', () => {
     const reveals = revealAudit([saving('a', 500), saving('b', 900), saving('c', 300)], false);
     expect(reveals).toHaveLength(3);
-    expect(lockedCount(reveals)).toBe(2);
+    expect(reveals.filter((r) => r.locked)).toHaveLength(2);
   });
 
   /**
@@ -106,7 +96,7 @@ describe('revealAudit', () => {
    */
   it('prefers a certain finding as the sample even when a vaguer one is cheaper', () => {
     const reveals = revealAudit(
-      [saving('cheap-but-shaky', 120, 'check'), saving('solid', 800, 'certain'), saving('other', 400)],
+      [saving('cheap-but-shaky', 120, false), saving('solid', 800, true), saving('other', 400)],
       false,
     );
     expect(reveals.find((r) => !r.locked)?.saving.id).toBe('solid');
@@ -114,7 +104,7 @@ describe('revealAudit', () => {
 
   it('falls back to the cheapest overall when nothing is certain', () => {
     const reveals = revealAudit(
-      [saving('a', 700, 'likely'), saving('b', 250, 'check')],
+      [saving('a', 700, false), saving('b', 250, false)],
       false,
     );
     expect(reveals.find((r) => !r.locked)?.saving.id).toBe('b');
@@ -122,7 +112,7 @@ describe('revealAudit', () => {
 
   it('picks the cheapest certain one when several are certain', () => {
     const reveals = revealAudit(
-      [saving('a', 900, 'certain'), saving('b', 400, 'certain'), saving('c', 100, 'likely')],
+      [saving('a', 900, true), saving('b', 400, true), saving('c', 100, false)],
       false,
     );
     expect(reveals.find((r) => !r.locked)?.saving.id).toBe('b');
@@ -136,7 +126,7 @@ describe('revealAudit', () => {
 
   /** What the paywall headline claims. It must be the locked money, not the total. */
   it('counts only locked money as what is behind the wall', () => {
-    const reveals = revealAudit([saving('a', 500, 'certain'), saving('b', 900), saving('c', 300)], false);
+    const reveals = revealAudit([saving('a', 500, true), saving('b', 900), saving('c', 300)], false);
     expect(lockedValue(reveals)).toBe(1200); // 900 + 300; the 500 was given away
   });
 });

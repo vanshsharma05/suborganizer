@@ -1,75 +1,66 @@
 /**
- * What leaves the device when somebody signs out.
+ * What this phone remembers, and what it forgets when someone signs out.
  *
- * Sign-out already handled the credential properly: `logout` calls
- * `disconnectGmail`, which empties the mailbox store *and* revokes every token
- * with Google, so the grant is dead server-side rather than merely deleted
- * locally. The legacy single-grant key retires itself during migration. None of
- * that needed changing.
- *
- * What it did not touch was everything else the signed-in person left on the
- * device. That is what this file is for.
- *
- * The list is central rather than a purge function per module because the
- * failure here is silent and slow: somebody adds a key, never thinks about
- * sign-out, and nothing tells them. One file to read is one file to notice.
- *
- * `KEPT_ON_SIGN_OUT` exists for the same reason. A key in neither list is an
- * oversight; a key in KEPT is a decision with its reason written beside it.
+ * Every stored key is in one of the two lists. A key in neither was added
+ * without deciding, and the test beside this file fails until someone does.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-/** Cleared on sign-out: things the signed-in person told us, or paid for. */
+/** Belongs to the person who signed in. */
 export const PURGED_ON_SIGN_OUT = [
-  /** Which subscriptions they said they no longer use. Their answers. */
+  /** Everything they have written down. */
+  'ledger.snapshot.v1',
+  /** Which subscriptions they said they no longer use. */
   'usage.answers.v1',
-  /** Findings they dismissed. Their decisions about their own money. */
+  /** Savings tips they hid. */
   'savings.dismissed.v1',
-  /**
-   * Owned unlocks.
-   *
-   * The durable record is Apple's and Play's, not ours — this is a cache so a
-   * cold start is Pro before the store has been asked. Left behind, it hands
-   * the next person to sign in on this device somebody else's paid app until
-   * the store gets around to contradicting it.
-   */
+  /** Their Pro access. The store still knows; this copy must not outlive them. */
   'billing.sub.v1',
   'billing.devSub.v1',
 ] as const;
 
-/**
- * Deliberately survives. Nothing here identifies anyone or unlocks anything.
- *
- *   fx.usdinr.v1        a public exchange rate, no more private than the weather
- *   story.lastShown.v1  a per-device display preference, documented as such in
- *                       story-storage.ts — clearing it would replay the intro
- *                       at every sign-in on a shared device
- *   splash.played.v1    the same, for the long launch animation
- *
- * Handled elsewhere, and better than by deletion:
- *   gmail.mailboxes.v1  disconnectGmail() empties it and revokes each token
- *   gmail.connection.v1 retired during migration in mailboxes.ts
- */
+/** Belongs to the phone, and says nothing about anyone. */
 export const KEPT_ON_SIGN_OUT = [
+  /** A public exchange rate. */
   'fx.usdinr.v1',
-  'story.lastShown.v1',
-  'splash.played.v1',
+  /** Light or dark. */
+  'theme.choice.v1',
+  /** The free PDF has been used. Signing out must not hand out another. */
+  'pdf.free.v1',
 ] as const;
 
-/**
- * Removes the keys above.
- *
- * Never throws. Sign-out has to finish whatever storage does — leaving somebody
- * signed in because a disk write failed is a worse outcome than a key that
- * outlives the session, and the caller has already decided the session is over.
- *
- * `multiRemove` rather than a loop, so one bad key cannot strand the rest.
- */
+/** Never throws: someone who signs out is signed out whatever storage does. */
 export async function purgeSessionData(): Promise<void> {
+  await AsyncStorage.multiRemove([...PURGED_ON_SIGN_OUT]).catch(() => {});
+}
+
+const OLD_GMAIL_KEYS = ['gmail.mailboxes.v1', 'gmail.connection.v1'];
+
+/**
+ * Gives back the Gmail access that versions before 2.0 asked for.
+ *
+ * The app no longer reads mail, so a permission to do so must not be left
+ * behind on the phone or in anyone's Google account. With no signal it is kept
+ * and tried again next time, because forgetting it first would leave it live.
+ */
+export async function returnGmailAccess(): Promise<void> {
   try {
-    await AsyncStorage.multiRemove([...PURGED_ON_SIGN_OUT]);
+    for (const [key, raw] of await AsyncStorage.multiGet(OLD_GMAIL_KEYS)) {
+      if (!raw) continue;
+      const grants = [JSON.parse(raw)].flat() as { refreshToken?: string; accessToken?: string }[];
+      for (const { refreshToken, accessToken } of grants) {
+        const token = refreshToken ?? accessToken;
+        if (!token) continue;
+        await fetch('https://oauth2.googleapis.com/revoke', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: `token=${encodeURIComponent(token)}`,
+        });
+      }
+      await AsyncStorage.removeItem(key);
+    }
   } catch {
-    // Storage unavailable. Nothing useful to say and nothing to retry into.
+    // No signal. The next launch tries again.
   }
 }

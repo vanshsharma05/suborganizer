@@ -8,11 +8,7 @@
  * costs per month.
  */
 
-/**
- * The only three cycles the schema stores. `Cycle` is the alias the Gmail
- * classifier uses; they are the same thing and must stay that way, so the
- * classifier imports from here rather than declaring its own.
- */
+/** The only three cycles the schema stores. */
 export type BillingCycle = 'weekly' | 'monthly' | 'yearly';
 
 /**
@@ -30,26 +26,12 @@ export function monthlyEquivalent(amount: number, cycle: string): number {
 
 /**
  * The same thing for a whole subscription, which is how every caller has it.
- *
- * This lived in auth-context.tsx, exported under the name `monthlyEquivalent` —
- * the same name as the function above, with a different signature. A screen had
- * to know which module it had imported from to know whether the argument was an
- * amount or a subscription, and both were in scope across the app.
- *
- * Typed structurally rather than as `Subscription`, so this file keeps its one
- * useful property: it imports nothing, so it can be unit-tested directly. That
- * is also why currentRenewal lives here and why scan.ts now delegates to it.
+ * Typed by shape rather than as `Subscription`, so this file imports nothing
+ * and can be tested directly.
  */
 export function monthlyCostOf(sub: { amount: number; billing_cycle: string }): number {
   return monthlyEquivalent(sub.amount, sub.billing_cycle);
 }
-
-/** Nominal length of a cycle in days, for renewal maths. */
-export const CYCLE_DAYS: Record<BillingCycle, number> = {
-  weekly: 7,
-  monthly: 30,
-  yearly: 365,
-};
 
 /**
  * The day of the month a subscription bills on, read off a date.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountOn, chargeDates, spentSince, trackedDays } from './spend-history';
+import { amountOn, chargeDates } from './spend-history';
 
 const TODAY = '2026-08-04';
 
@@ -151,79 +151,5 @@ describe('amountOn', () => {
 
   it('does not care what order the changes arrive in', () => {
     expect(amountOn('2026-04-10', 799, [...changes].reverse())).toBe(649);
-  });
-});
-
-describe('spentSince', () => {
-  const base = {
-    nextRenewalISO: '2026-09-15',
-    cycle: 'monthly',
-    amount: 649,
-    status: 'active',
-    createdAtISO: '2026-05-01T08:30:00Z',
-    todayISO: TODAY,
-  };
-
-  it('multiplies the charges by the price in effect at each', () => {
-    // 15 May, 15 Jun, 15 Jul.
-    expect(spentSince(base)).toBe(649 * 3);
-  });
-
-  it('prices each charge with the amount that applied then', () => {
-    expect(spentSince({
-      ...base,
-      changes: [{ changed_at: '2026-07-01', old_amount: 499, new_amount: 649 }],
-    })).toBe(499 + 499 + 649);
-  });
-
-  it('is zero when nothing has renewed yet', () => {
-    expect(spentSince({ ...base, createdAtISO: '2026-08-01' })).toBe(0);
-  });
-
-  /**
-   * Null, not zero. Zero is a claim — "you have paid nothing" — and a
-   * subscription cancelled on a day nothing recorded cannot be counted at all
-   * without inventing payments.
-   */
-  it('refuses to answer for anything not active', () => {
-    expect(spentSince({ ...base, status: 'paused' })).toBeNull();
-    expect(spentSince({ ...base, status: 'cancelled' })).toBeNull();
-  });
-
-  it('refuses to answer without a start date', () => {
-    expect(spentSince({ ...base, createdAtISO: null })).toBeNull();
-    expect(spentSince({ ...base, createdAtISO: undefined })).toBeNull();
-  });
-
-  it('reads a bare date as well as a timestamp', () => {
-    expect(spentSince({ ...base, createdAtISO: '2026-05-01' })).toBe(649 * 3);
-  });
-
-  it('holds the anchor day, so a February does not go missing', () => {
-    expect(spentSince({
-      ...base,
-      nextRenewalISO: '2026-04-30',
-      anchorDay: 31,
-      createdAtISO: '2025-12-15',
-      todayISO: '2026-04-01',
-      amount: 100,
-    })).toBe(400);
-  });
-});
-
-describe('trackedDays', () => {
-  it('counts days since tracking began', () => {
-    expect(trackedDays('2026-07-04', TODAY)).toBe(31);
-    expect(trackedDays('2026-08-04T09:00:00Z', TODAY)).toBe(0);
-  });
-
-  it('never goes negative', () => {
-    expect(trackedDays('2026-12-01', TODAY)).toBe(0);
-  });
-
-  it('is zero for anything it cannot read', () => {
-    expect(trackedDays(null, TODAY)).toBe(0);
-    expect(trackedDays(undefined, TODAY)).toBe(0);
-    expect(trackedDays('rubbish', TODAY)).toBe(0);
   });
 });

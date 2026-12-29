@@ -1,75 +1,22 @@
 /**
- * The seam between the app and Google Play Billing.
+ * The seam between the app and the store that takes the money.
  *
- * Everything above this file asks three questions — "what can they buy?", "are
- * they subscribed?" and "buy this for me" — and never learns where the answers
- * come from. That matters more than it looks: Play Billing needs a native
- * module, which needs a new binary, which is a twenty-minute build and a Play
- * Console round trip. Keeping the store behind an interface means the paywall,
- * the gating and the screens are all finished and testable before any of that
- * exists, and switching it on later changes exactly one function.
+ * Everything above this asks what can be bought, whether this account is
+ * subscribed, and to buy something, without knowing which store answers. Prices
+ * are always the store's own text, already in the right currency.
  *
- * Prices are never written down here. `Plan.price` is whatever string the store
- * handed us — already in the user's currency, already formatted for their
- * locale, already reflecting any offer. Play's own policy expects the displayed
- * price to be the store's; more practically, a hardcoded "₹59" becomes a lie the
- * moment you edit the base plan, and you will not remember this file when you do.
+ * The store is trusted on whether a subscription is live now, because it only
+ * returns live ones. When it ends is the server's answer: see purchases.tsx.
  *
- * ---------------------------------------------- what the store is authority on
- *
- * For a subscription the split is sharper than it was for one-time unlocks, and
- * getting it backwards is how people end up with free Pro:
- *
- *   The store says whether a subscription is *currently live*. Play only hands
- *   back purchases that are active right now — a lapsed subscription simply
- *   stops appearing. So `active()` returning null is a real signal, not an
- *   absence of one, and it is the only client-side signal we trust.
- *
- *   The store does not say when it *ends*. Play's client library has no reliable
- *   expiry field, and asking the phone to compute one is asking the phone to
- *   decide what it owns. The deadline comes from verify-purchase, server side,
- *   and is cached only so the app survives a tunnel. See purchases.tsx.
- *
- * ------------------------------------------------------------------ wiring up
- *
- * The Play implementation is written and lives in billing-play.ts. What remains
- * is entirely outside this repo:
- *
- *   1. Play Console → Monetise with Play → Products → Subscriptions. Create one
- *      subscription with ID `suborganizer_pro` (SUBSCRIPTION_ID in
- *      entitlements.ts), then two base plans under it, `monthly` and `yearly`,
- *      both auto-renewing. The IDs must match PLANS exactly and Play will not
- *      let you rename them afterwards.
- *   2. Activate both base plans. A base plan that exists but is not active is
- *      invisible to `fetchProducts`, which looks identical to a wrong ID.
- *   3. Rebuild the dev client. expo-iap is a native module, so Metro alone will
- *      not pick it up and the store will report itself unavailable until then.
- *   4. Add testers under Play Console → Setup → Licence testing, so the full
- *      flow runs without charging a real card. Licence testers also get
- *      compressed renewal periods, which is the only practical way to watch a
- *      renewal and an expiry actually happen.
- *
- * Release builds with no Play module fall back to `nullStore`, which reports the
- * store as unavailable and grants nothing. That is the only safe default: a stub
- * that quietly hands out Pro ships the day someone forgets a step.
+ * A build with no store falls back to one that sells and grants nothing. A stub
+ * that quietly hands out Pro would ship the day someone forgets a step.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { isPlanId, PLANS, type PlanId } from './entitlements';
+import { isPlanId, type PlanId } from './entitlements';
+import type { Offer } from './offers';
 
-export type Plan = {
-  id: PlanId;
-  /** The store's own formatted price, e.g. "₹59.00". Never assembled here. */
-  price: string;
-  /**
-   * Play's opaque handle for this base plan's offer.
-   *
-   * Required by `requestPurchase`: with one subscription and two base plans the
-   * product ID no longer identifies what the user is buying, and this is the
-   * only thing that does. Empty on any store that does not use offers.
-   */
-  offerToken: string;
-};
+export type Plan = Offer;
 
 /**
  * A live subscription purchase, as the store reports it.
@@ -156,8 +103,8 @@ const devStore: Store = {
   available: true,
 
   plans: async () => [
-    { id: 'monthly', price: '₹59.00', offerToken: 'dev-offer-monthly' },
-    { id: 'yearly', price: '₹199.00', offerToken: 'dev-offer-yearly' },
+    { id: 'monthly', price: '₹59.00', trialDays: 0, offerToken: 'dev-offer-monthly' },
+    { id: 'yearly', price: '₹199.00', trialDays: 7, offerToken: 'dev-offer-yearly' },
   ],
 
   active: async () => {
@@ -181,12 +128,6 @@ const devStore: Store = {
     }
   },
 };
-
-/** Clears the simulated subscription so the paywall can be seen again. Dev only. */
-export async function resetDevPurchases(): Promise<void> {
-  if (!__DEV__) return;
-  await AsyncStorage.removeItem(DEV_KEY).catch(() => {});
-}
 
 // ------------------------------------------------------------------ resolve --
 
@@ -226,33 +167,5 @@ export function store(): Store {
   return cached;
 }
 
-/**
- * Reads the store's view of the subscription.
- *
- * Deliberately *not* wrapped in a try/catch, unlike `readPlans` and unlike the
- * one-time code this replaces. A throw and a null mean opposite things now: null
- * is "Play says they are not subscribed", which revokes access, and a thrown
- * error is "Play could not be asked", which must not. Swallowing the difference
- * here would cancel a paying user's subscription during a Play outage.
- *
- * purchases.tsx catches it and holds the last known answer instead.
- */
-export async function readActive(): Promise<Purchase | null> {
-  return store().active();
-}
-
-/**
- * Reads the purchasable plans, tolerating every way the store can fail.
- *
- * Safe to swallow here, because an empty list only ever costs a buy button: see
- * `canSell` in purchases.tsx, which deliberately unlocks the app rather than
- * showing a paywall with nothing behind it.
- */
-export async function readPlans(): Promise<Plan[]> {
-  try {
-    const list = await store().plans();
-    return list.filter((p) => (PLANS as readonly string[]).includes(p.id));
-  } catch {
-    return [];
-  }
-}
+/** What can be bought. Empty when the store fails, which only hides the plans. */
+export const readPlans = (): Promise<Plan[]> => store().plans().catch(() => []);

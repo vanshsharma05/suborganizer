@@ -1,17 +1,15 @@
 import { greetingName } from './apple';
+import { storedNamesFor, type CategoryId } from './categories';
 import { advanceRenewal, anchorDayOf, currentRenewal } from './cycles';
 import type { Database } from './database.types';
-import { addDaysISO, daysUntilISO, toISODate } from './dates';
+import { addDaysISO, todayISO } from './dates';
 import { SUBSCRIPTION_ID } from './entitlements';
+import type { MethodKind, PaymentMethod } from './payment-methods';
 import { describeError, supabase } from './supabase';
 
 /** What the table itself accepts, as opposed to what callers hand us. */
 type SubInsert = Database['public']['Tables']['subscriptions']['Insert'];
 type SubUpdate = Database['public']['Tables']['subscriptions']['Update'];
-
-// Re-exported because callers reach for it alongside the queries here, but it
-// lives in cycles.ts so it can be unit-tested without a Supabase client.
-export { advanceRenewal };
 
 export type Subscription = {
   id: string;
@@ -40,15 +38,12 @@ export type Subscription = {
    * caller falls back to the day in `next_renewal`, which is the old behaviour.
    */
   anchor_day?: number | null;
-  /**
-   * How this is paid for, packed as `kind|brand|last4|autopay`.
-   *
-   * Filled in by the Gmail scan when a receipt says. Absent on anything added
-   * by hand, and on rows written before the column existed — every reader
-   * copes, because unpackPaymentMethod returns null for anything it cannot
-   * read. See src/gmail/payment-method.ts.
-   */
+  /** The name of a saved payment method. See payment-methods.ts. */
   payment_method?: string | null;
+  /** The day it stopped being active. Written by the database, never by us. */
+  ended_on?: string | null;
+  /** Paid for work, so it belongs in a claim. */
+  for_work?: boolean;
   created_at?: string;
 };
 
@@ -72,11 +67,6 @@ export type PriceChange = {
   changed_at: string;
 };
 
-export type ReminderItem = Subscription & {
-  days_left: number;
-  urgency: 'overdue' | 'today' | 'soon' | 'upcoming';
-};
-
 export type User = {
   id: string;
   email: string;
@@ -86,7 +76,7 @@ export type User = {
 };
 
 /** Payload accepted when creating or updating a subscription. */
-export type SubscriptionInput = Omit<Subscription, 'id' | 'created_at'>;
+export type SubscriptionInput = Omit<Subscription, 'id' | 'created_at' | 'ended_on'>;
 
 // Numeric columns can arrive as strings from PostgREST depending on precision,
 // so coerce once here rather than guarding at every call site.
@@ -123,7 +113,7 @@ async function currentUserId(): Promise<string> {
 export async function fetchProfile(): Promise<User | null> {
   // Session, not getUser — see currentUserId. This runs on every cold start and
   // on every foreground, so the saved round trip is the one the user waits on
-  // before the dashboard can draw anything.
+  // before Home can draw anything.
   const { data: auth } = await supabase.auth.getSession();
   const account = auth.session?.user;
   if (!account) return null;
@@ -244,69 +234,15 @@ export async function listSubscriptions(): Promise<Subscription[]> {
   return (data ?? []).map(toSub);
 }
 
-/**
- * Columns added after the first release, whose migrations are run by hand.
- *
- * Both are optional everywhere they are read, so the app behaves exactly as it
- * did before against a database where the SQL has not been run. What it must not
- * do is *assume* them: if it did, the first thing anyone did on an un-migrated
- * database — add a subscription — would fail outright, which is a far worse
- * failure than the things these columns fix.
- */
-const LATE_COLUMNS = ['anchor_day', 'payment_method'] as const;
-
-/** Whether the database is telling us one of those columns is not there. */
-function missingLateColumn(error: { code?: string; message?: string } | null): boolean {
-  if (!error) return false;
-  // 42703 is Postgres' undefined_column. PGRST204 is PostgREST failing to find
-  // it in its cached schema, which is what actually comes back through the
-  // client. The message check is the backstop for either wording changing.
-  if (error.code === '42703' || error.code === 'PGRST204') return true;
-  return (
-    typeof error.message === 'string' && LATE_COLUMNS.some((c) => error.message?.includes(c))
-  );
-}
-
-/**
- * The same body with those columns dropped outright, for the second attempt.
- *
- * Removed rather than set to `undefined`: both end up sending no such key, but
- * only one of them says so without the reader having to know that JSON.stringify
- * discards undefined values.
- */
-function withoutLateColumns<T extends object>(body: T): T {
-  const copy = { ...body };
-  for (const name of LATE_COLUMNS) delete (copy as Record<string, unknown>)[name];
-  return copy;
-}
-
-/**
- * Every subscription write goes through insertSub or updateSub, so the retry
- * above is not something each call site has to remember.
- *
- * patchSubscription used to do its own update and so had no retry — meaning a
- * Gmail reconcile writing payment_method failed on a database missing that
- * column, while the edit form writing the very same column succeeded.
- */
-async function insertSub(body: SubInsert): Promise<Subscription> {
-  const send = (b: SubInsert) => supabase.from('subscriptions').insert(b).select('*').single();
-
-  let res = await send(body);
-  if (missingLateColumn(res.error)) res = await send(withoutLateColumns(body));
-
-  if (res.error) throw new Error(describeError(res.error, 'Could not save that subscription.'));
-  return toSub(res.data);
-}
-
 async function updateSub(id: string, patch: SubUpdate): Promise<Subscription> {
-  const send = (p: SubUpdate) =>
-    supabase.from('subscriptions').update(p).eq('id', id).select('*').single();
-
-  let res = await send(patch);
-  if (missingLateColumn(res.error)) res = await send(withoutLateColumns(patch));
-
-  if (res.error) throw new Error(describeError(res.error, 'Could not save that subscription.'));
-  return toSub(res.data);
+  const { data, error } = await supabase
+    .from('subscriptions')
+    .update(patch)
+    .eq('id', id)
+    .select('*')
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that subscription.'));
+  return toSub(data);
 }
 
 export async function createSubscription(input: SubscriptionInput): Promise<Subscription> {
@@ -314,12 +250,15 @@ export async function createSubscription(input: SubscriptionInput): Promise<Subs
   // auth.uid(), and the column has no default.
   const user_id = await currentUserId();
 
-  return insertSub({
+  const body: SubInsert = {
     ...input,
     user_id,
     // The date they picked is the billing day, by definition.
     anchor_day: input.anchor_day ?? anchorDayOf(input.next_renewal),
-  });
+  };
+  const { data, error } = await supabase.from('subscriptions').insert(body).select('*').single();
+  if (error) throw new Error(describeError(error, 'Could not save that subscription.'));
+  return toSub(data);
 }
 
 export async function updateSubscription(
@@ -329,25 +268,16 @@ export async function updateSubscription(
   return updateSub(id, input);
 }
 
-/** Update only the named columns — used by the Gmail scan to reconcile drift. */
-export async function patchSubscription(
-  id: string,
-  patch: Partial<SubscriptionInput>,
-): Promise<Subscription> {
-  return updateSub(id, patch);
-}
-
 export async function deleteSubscription(id: string): Promise<void> {
   const { error } = await supabase.from('subscriptions').delete().eq('id', id);
   if (error) throw new Error(describeError(error, 'Could not delete that subscription.'));
 }
 
-export async function toggleSubscription(id: string, current: string): Promise<Subscription> {
-  return updateSub(id, { status: current === 'active' ? 'paused' : 'active' });
-}
-
-export async function cancelSubscription(id: string): Promise<Subscription> {
-  return updateSub(id, { status: 'cancelled' });
+export async function setSubscriptionStatus(
+  id: string,
+  status: Subscription['status'],
+): Promise<Subscription> {
+  return updateSub(id, { status });
 }
 
 export async function snoozeSubscription(id: string, days: number): Promise<Subscription> {
@@ -365,7 +295,7 @@ export async function keepSubscription(sub: Subscription): Promise<Subscription>
     // every renewal after that is three days early forever. Passing the
     // anchor through both steps keeps 31 -> 28 Feb -> 31 Mar.
     next_renewal: advanceRenewal(
-      currentRenewal(sub.next_renewal, sub.billing_cycle, toISODate(new Date()), sub.anchor_day),
+      currentRenewal(sub.next_renewal, sub.billing_cycle, todayISO(), sub.anchor_day),
       sub.billing_cycle,
       sub.anchor_day,
     ),
@@ -379,7 +309,7 @@ export async function keepSubscription(sub: Subscription): Promise<Subscription>
  * Amount changes for the signed-in user, newest first.
  *
  * Rows are inserted by the `subscriptions_log_price_change` trigger, so this
- * catches an edit from the form and a reconcile from the Gmail scan alike.
+ * catches every edit, whichever version of the app made it.
  */
 export async function listPriceChanges(limit = 50): Promise<PriceChange[]> {
   const { data, error } = await supabase
@@ -396,227 +326,305 @@ export async function listPriceChanges(limit = 50): Promise<PriceChange[]> {
   }));
 }
 
-/** Forget a logged change — the "dismiss" action on a price-rise card. */
-export async function dismissPriceChange(id: string): Promise<void> {
-  const { error } = await supabase.from('price_changes').delete().eq('id', id);
-  if (error) throw new Error(describeError(error, 'Could not dismiss that.'));
-}
-
-// ----------------------------------------------------------------- reminders --
-
-/**
- * Active subs inside their reminder window, soonest first, excluding snoozed
- * ones. The old backend computed this in GET /reminders; with the whole list
- * already in memory it is cheaper to derive it on the client.
- */
-export function deriveReminders(subs: Subscription[], today: Date = new Date()): ReminderItem[] {
-  const items: ReminderItem[] = [];
-  const todayISO = toISODate(today);
-
-  for (const s of subs) {
-    if (s.status !== 'active') continue;
-
-    // Still snoozed if the snooze date has not arrived yet.
-    const snoozeIn = daysUntilISO(s.snoozed_until, today);
-    if (snoozeIn !== null && snoozeIn > 0) continue;
-
-    /*
-     * Where the renewal has actually got to, not where it was last written.
-     *
-     * A stored date drifts into the past for anyone who does not open the app
-     * every month, and a date in the past is inside every reminder window
-     * forever. That is what pinned a badge to the Home tab that no amount of
-     * reviewing would clear.
-     *
-     * `next_renewal` is replaced on the item too, so every screen reading this
-     * list agrees with the day count beside it.
-     */
-    const renewal = currentRenewal(s.next_renewal, s.billing_cycle, todayISO, s.anchor_day);
-    const daysLeft = daysUntilISO(renewal, today);
-    if (daysLeft === null) continue;
-
-    const window = s.reminder_days_before ?? 3;
-    if (daysLeft > window) continue;
-
-    items.push({
-      ...s,
-      next_renewal: renewal,
-      days_left: daysLeft,
-      // `overdue` is unreachable while currentRenewal is doing its job, and is
-      // kept as the honest answer for a date it could not parse.
-      urgency:
-        daysLeft < 0 ? 'overdue' : daysLeft === 0 ? 'today' : daysLeft <= 2 ? 'soon' : 'upcoming',
-    });
-  }
-
-  return items.sort((a, b) => a.days_left - b.days_left);
-}
-
 // ------------------------------------------------------------------ expenses --
 
-/**
- * One-off spending, kept separately from subscriptions.
- *
- * See supabase/migrations/20260831_expenses.sql for why this is its own table
- * rather than a `kind` column: a subscription is a standing fact with a cycle
- * and a next renewal, an expense is a single dated event with neither, and
- * every existing query assumes the former.
- */
+/** One payment, written down by hand. */
 export type Expense = {
   id: string;
   user_id: string;
   merchant: string;
   amount: number;
   currency: string;
-  /** ISO yyyy-mm-dd. */
+  /** `YYYY-MM-DD`. */
   spent_on: string;
   category: string;
   payment_method: string | null;
-  source: 'manual' | 'gmail';
-  message_id: string | null;
-  subscription_id: string | null;
+  /** Paid for work, so it belongs in a claim. */
+  for_work: boolean;
   notes: string | null;
   created_at: string;
 };
 
-/** What a caller supplies. `user_id` is filled in here, `id` by Postgres. */
-export type ExpenseDraft = Omit<Expense, 'id' | 'user_id' | 'created_at'>;
+export type ExpenseInput = Omit<Expense, 'id' | 'user_id' | 'created_at'>;
 
-function toExpense(row: Record<string, any>): Expense {
-  return { ...row, amount: Number(row.amount) } as Expense;
+const EXPENSE_COLUMNS =
+  'id, user_id, merchant, amount, currency, spent_on, category, payment_method, for_work, notes, created_at';
+
+/** The most rows the server hands back at once. */
+const PAGE = 1000;
+
+function toExpense(row: Expense): Expense {
+  return { ...row, amount: Number(row.amount) };
 }
 
 /**
- * Spending between two dates, inclusive, newest first.
+ * Every payment since a day, newest first.
  *
- * Bounded rather than "all of it" on purpose: an imported mailbox can carry
- * thousands of rows and the screen only ever shows one month. The index
- * `expenses_user_date_idx` covers exactly this shape.
+ * Read in pages, because the server stops at a thousand rows without saying so
+ * and a total missing its oldest payments looks exactly like a correct one.
+ * `id` breaks ties, so a page boundary cannot skip or repeat a row.
  */
-export async function listExpenses(fromISO: string, toISO: string): Promise<Expense[]> {
-  const { data, error } = await supabase
-    .from('expenses')
-    .select('*')
-    .gte('spent_on', fromISO)
-    .lte('spent_on', toISO)
-    .order('spent_on', { ascending: false });
-  if (error) throw new Error(describeError(error, 'Could not load your expenses.'));
-  return (data ?? []).map(toExpense);
+export async function listExpenses(fromISO: string): Promise<Expense[]> {
+  const all: Expense[] = [];
+  for (let start = 0; ; start += PAGE) {
+    const { data, error } = await supabase
+      .from('expenses')
+      .select(EXPENSE_COLUMNS)
+      .gte('spent_on', fromISO)
+      .order('spent_on', { ascending: false })
+      .order('id')
+      .range(start, start + PAGE - 1);
+    if (error) throw new Error(describeError(error, 'Could not load your spending.'));
+    all.push(...data.map(toExpense));
+    if (data.length < PAGE) return all;
+  }
 }
 
-export async function createExpense(input: ExpenseDraft): Promise<Expense> {
+export async function createExpense(input: ExpenseInput): Promise<Expense> {
   const user_id = await currentUserId();
   const { data, error } = await supabase
     .from('expenses')
     .insert({ ...input, user_id })
-    .select()
+    .select(EXPENSE_COLUMNS)
     .single();
-  if (error) throw new Error(describeError(error, 'Could not save that expense.'));
+  if (error) throw new Error(describeError(error, 'Could not save that payment.'));
   return toExpense(data);
 }
 
-export async function updateExpense(
-  id: string,
-  patch: Partial<ExpenseDraft>,
-): Promise<Expense> {
+export async function updateExpense(id: string, input: ExpenseInput): Promise<Expense> {
   const { data, error } = await supabase
     .from('expenses')
-    .update(patch)
+    .update(input)
     .eq('id', id)
-    .select()
+    .select(EXPENSE_COLUMNS)
     .single();
-  if (error) throw new Error(describeError(error, 'Could not save that expense.'));
+  if (error) throw new Error(describeError(error, 'Could not save that payment.'));
   return toExpense(data);
 }
 
 export async function deleteExpense(id: string): Promise<void> {
   const { error } = await supabase.from('expenses').delete().eq('id', id);
-  if (error) throw new Error(describeError(error, 'Could not delete that expense.'));
+  if (error) throw new Error(describeError(error, 'Could not delete that payment.'));
 }
 
-/**
- * Bulk import from a Gmail scan.
- *
- * `ignoreDuplicates` against the partial unique index on (user_id, message_id)
- * is what makes a second scan safe: a bank sends one mail per transaction, so
- * the message id *is* the transaction key. Without it, re-scanning a mailbox
- * would double every figure on the screen, which is the one failure an expense
- * tracker cannot survive.
- *
- * Returns how many rows were actually new.
- */
-export async function importExpenses(drafts: ExpenseDraft[]): Promise<number> {
-  if (drafts.length === 0) return 0;
-  const user_id = await currentUserId();
+// ------------------------------------------------------------------- budgets --
 
-  const { data, error } = await supabase
-    .from('expenses')
-    .upsert(
-      drafts.map((d) => ({ ...d, user_id })),
-      { onConflict: 'user_id,message_id', ignoreDuplicates: true },
-    )
-    .select('id');
+/** A monthly limit for one category, or for the whole month. See budget.ts. */
+export type Budget = { category: string; amount: number; currency: string };
 
-  if (error) throw new Error(describeError(error, 'Could not import those expenses.'));
-  return data?.length ?? 0;
-}
-
-// ------------------------------------------------------------------ budgets --
-
-/**
- * Monthly caps. See supabase/migrations/20260831_budgets.sql for why the
- * overall cap lives in the same table under the category '*'.
- */
-export type BudgetRow = {
-  id: string;
-  user_id: string;
-  category: string;
-  amount: number;
-  currency: string;
-  includes_subscriptions: boolean;
-  created_at: string;
-  updated_at: string;
-};
-
-export async function listBudgets(): Promise<BudgetRow[]> {
-  const { data, error } = await supabase.from('budgets').select('*');
+export async function listBudgets(): Promise<Budget[]> {
+  const { data, error } = await supabase.from('budgets').select('category, amount, currency');
   if (error) throw new Error(describeError(error, 'Could not load your budgets.'));
-  return (data ?? []).map((r) => ({ ...r, amount: Number(r.amount) })) as BudgetRow[];
+  return data.map((b) => ({ ...b, amount: Number(b.amount) }));
 }
 
-/**
- * Set or replace one cap.
- *
- * Upsert on (user_id, category) rather than insert-or-update in two steps: a
- * budget is a single value per category by definition, and doing it in one
- * statement means two taps in quick succession cannot leave two rows behind.
- */
-export async function setBudget(input: {
-  category: string;
-  amount: number;
-  currency: string;
-  includes_subscriptions?: boolean;
-}): Promise<BudgetRow> {
+/** Names this budget may be stored under, including ones from older versions. */
+const budgetNames = (category: string): string[] =>
+  category === '*' ? ['*'] : storedNamesFor(category as CategoryId);
+
+export async function setBudget({ category, amount, currency }: Budget): Promise<void> {
   const user_id = await currentUserId();
-  const { data, error } = await supabase
-    .from('budgets')
-    .upsert(
-      {
-        user_id,
-        category: input.category,
-        amount: input.amount,
-        currency: input.currency,
-        includes_subscriptions: input.includes_subscriptions ?? false,
-      },
-      { onConflict: 'user_id,category' },
-    )
-    .select()
-    .single();
+  const { error } = await supabase.from('budgets').upsert(
+    { user_id, category, amount, currency, includes_subscriptions: true },
+    { onConflict: 'user_id,category' },
+  );
   if (error) throw new Error(describeError(error, 'Could not save that budget.'));
-  return { ...data, amount: Number(data.amount) } as BudgetRow;
+
+  // Saved first, tidied second: a failure between the two leaves an old budget
+  // behind rather than none at all.
+  const older = budgetNames(category).filter((name) => name !== category);
+  if (older.length > 0) await supabase.from('budgets').delete().in('category', older);
 }
 
 export async function deleteBudget(category: string): Promise<void> {
-  const { error } = await supabase.from('budgets').delete().eq('category', category);
+  const { error } = await supabase.from('budgets').delete().in('category', budgetNames(category));
   if (error) throw new Error(describeError(error, 'Could not remove that budget.'));
+}
+
+// ----------------------------------------------------------- payment methods --
+
+export async function listPaymentMethods(): Promise<PaymentMethod[]> {
+  const { data, error } = await supabase
+    .from('payment_methods')
+    .select('id, label, kind, balance, balance_at')
+    .order('created_at')
+    .order('id');
+  if (error) throw new Error(describeError(error, 'Could not load your wallet.'));
+  return data.map((m) => ({ ...m, balance: m.balance === null ? null : Number(m.balance) }));
+}
+
+export async function addPaymentMethods(
+  methods: readonly { label: string; kind: MethodKind }[],
+): Promise<void> {
+  const user_id = await currentUserId();
+  const { error } = await supabase
+    .from('payment_methods')
+    .upsert(methods.map((m) => ({ ...m, user_id })), {
+      onConflict: 'user_id,label',
+      ignoreDuplicates: true,
+    });
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+}
+
+/** Says how much is in one right now. Null stops keeping count of it. */
+export async function setMethodBalance(id: string, balance: number | null): Promise<void> {
+  const { error } = await supabase.from('payment_methods').update({ balance }).eq('id', id);
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+}
+
+export async function deletePaymentMethod(id: string): Promise<void> {
+  const { error } = await supabase.from('payment_methods').delete().eq('id', id);
+  if (error) throw new Error(describeError(error, 'Could not remove that.'));
+}
+
+// -------------------------------------------------------- lent and borrowed --
+
+/** Part or all of a loan, given back. */
+export type Repayment = {
+  id: string;
+  amount: number;
+  /** `YYYY-MM-DD`. */
+  paid_on: string;
+  payment_method: string | null;
+  created_at: string;
+};
+
+export type Loan = {
+  id: string;
+  person: string;
+  /** `lent`: they owe the owner. `borrowed`: the owner owes them. */
+  direction: 'lent' | 'borrowed';
+  amount: number;
+  currency: string;
+  given_on: string;
+  /** Null when no date was agreed. */
+  due_on: string | null;
+  payment_method: string | null;
+  created_at: string;
+  repayments: Repayment[];
+};
+
+export type LoanInput = Omit<Loan, 'id' | 'created_at' | 'repayments'>;
+export type RepaymentInput = Omit<Repayment, 'id' | 'created_at'>;
+
+const REPAYMENT_COLUMNS = 'id, amount, paid_on, payment_method, created_at';
+const LOAN_COLUMNS =
+  `id, person, direction, amount, currency, given_on, due_on, payment_method, created_at, repayments:loan_payments(${REPAYMENT_COLUMNS})` as const;
+
+const toRepayment = (row: Repayment): Repayment => ({ ...row, amount: Number(row.amount) });
+const toLoan = (row: Loan): Loan => ({
+  ...row, amount: Number(row.amount), repayments: row.repayments.map(toRepayment),
+});
+
+export async function listLoans(): Promise<Loan[]> {
+  const { data, error } = await supabase
+    .from('loans')
+    .select(LOAN_COLUMNS)
+    .order('given_on', { ascending: false })
+    .order('id');
+  if (error) throw new Error(describeError(error, 'Could not load who owes what.'));
+  return data.map(toLoan);
+}
+
+export async function createLoan(input: LoanInput): Promise<Loan> {
+  const user_id = await currentUserId();
+  const { data, error } = await supabase
+    .from('loans')
+    .insert({ ...input, user_id })
+    .select(LOAN_COLUMNS)
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+  return toLoan(data);
+}
+
+export async function updateLoan(id: string, input: LoanInput): Promise<Loan> {
+  const { data, error } = await supabase
+    .from('loans')
+    .update(input)
+    .eq('id', id)
+    .select(LOAN_COLUMNS)
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+  return toLoan(data);
+}
+
+export async function deleteLoan(id: string): Promise<void> {
+  const { error } = await supabase.from('loans').delete().eq('id', id);
+  if (error) throw new Error(describeError(error, 'Could not delete that.'));
+}
+
+/** Several at once, because one amount can settle more than one loan. */
+export async function addRepayments(
+  repayments: readonly (RepaymentInput & { loan_id: string })[],
+): Promise<void> {
+  const user_id = await currentUserId();
+  const { error } = await supabase
+    .from('loan_payments')
+    .insert(repayments.map((r) => ({ ...r, user_id })));
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+}
+
+export async function deleteRepayment(id: string): Promise<void> {
+  const { error } = await supabase.from('loan_payments').delete().eq('id', id);
+  if (error) throw new Error(describeError(error, 'Could not undo that.'));
+}
+
+// ----------------------------------------------------------- money coming in --
+
+export type Income = {
+  id: string;
+  name: string;
+  amount: number;
+  currency: string;
+  /** The first day it came, or will come. */
+  starts_on: string;
+  repeats: 'once' | 'weekly' | 'monthly' | 'yearly';
+  /** The first day it no longer comes. */
+  ended_on: string | null;
+  payment_method: string | null;
+  created_at: string;
+};
+
+export type IncomeInput = Omit<Income, 'id' | 'created_at'>;
+
+const INCOME_COLUMNS =
+  'id, name, amount, currency, starts_on, repeats, ended_on, payment_method, created_at';
+
+const toIncome = (row: Income): Income => ({ ...row, amount: Number(row.amount) });
+
+export async function listIncomes(): Promise<Income[]> {
+  const { data, error } = await supabase
+    .from('incomes')
+    .select(INCOME_COLUMNS)
+    .order('starts_on', { ascending: false })
+    .order('id');
+  if (error) throw new Error(describeError(error, 'Could not load the money coming in.'));
+  return data.map(toIncome);
+}
+
+export async function createIncome(input: IncomeInput): Promise<Income> {
+  const user_id = await currentUserId();
+  const { data, error } = await supabase
+    .from('incomes')
+    .insert({ ...input, user_id })
+    .select(INCOME_COLUMNS)
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+  return toIncome(data);
+}
+
+export async function updateIncome(id: string, input: Partial<IncomeInput>): Promise<Income> {
+  const { data, error } = await supabase
+    .from('incomes')
+    .update(input)
+    .eq('id', id)
+    .select(INCOME_COLUMNS)
+    .single();
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+  return toIncome(data);
+}
+
+export async function deleteIncome(id: string): Promise<void> {
+  const { error } = await supabase.from('incomes').delete().eq('id', id);
+  if (error) throw new Error(describeError(error, 'Could not delete that.'));
 }

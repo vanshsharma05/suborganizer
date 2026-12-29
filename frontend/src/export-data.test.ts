@@ -1,79 +1,65 @@
 import { describe, expect, it } from 'vitest';
-import { toCSV, monthlyReport, exportFilename, type ExportRow } from './export-data';
+import type { Expense, Income, Loan, Subscription } from './api';
+import { toCSV } from './export-data';
 
-const row = (over: Partial<ExportRow> = {}): ExportRow => ({
-  kind: 'expense', name: 'Swiggy', amount: 1200, currency: 'INR',
-  category: 'Food', date: '2026-08-12', ...over,
+const spend = (over: Partial<Expense> = {}): Expense => ({
+  id: 'e1', user_id: 'u1', merchant: 'Swiggy', amount: 1200, currency: 'INR', spent_on: '2026-08-12',
+  category: 'Food', payment_method: 'GPay', for_work: false, notes: null, created_at: '', ...over,
 });
 
+const sub = (over: Partial<Subscription> = {}): Subscription => ({
+  id: 's1', name: 'Netflix', amount: 649, currency: 'INR', billing_cycle: 'monthly',
+  category: 'Entertainment', next_renewal: '2026-09-05', status: 'active', ...over,
+});
+
+const income: Income = {
+  id: 'i1', name: 'Salary', amount: 62000, currency: 'INR', starts_on: '2026-08-01', repeats: 'monthly',
+  ended_on: null, payment_method: 'Bank', created_at: '',
+};
+
+const loan: Loan = {
+  id: 'l1', person: 'Rahul', direction: 'lent', amount: 5000, currency: 'INR', given_on: '2026-08-03',
+  due_on: '2026-09-03', payment_method: 'Cash', created_at: '',
+  repayments: [{ id: 'r1', amount: 2000, paid_on: '2026-08-20', payment_method: 'GPay', created_at: '' }],
+};
+
+const csv = (over: Partial<Parameters<typeof toCSV>[0]>): string =>
+  toCSV({ subs: [], expenses: [], incomes: [], loans: [], ...over });
+
+const lines = (csv: string): string[] => csv.replace('\uFEFF', '').trim().split('\r\n');
+
 describe('toCSV', () => {
-  it('writes a header and a row per entry', () => {
-    const lines = toCSV([row(), row({ name: 'Netflix', kind: 'subscription' })])
-      .trim().split('\r\n');
-    expect(lines).toHaveLength(3);
-    expect(lines[0]).toContain('Type');
-    expect(lines[1]).toContain('Swiggy');
+  it('writes a header, then every subscription, then every spend', () => {
+    const out = lines(csv({ subs: [sub()], expenses: [spend()] }));
+    expect(out).toHaveLength(3);
+    expect(out[0]).toContain('"Paid with"');
+    expect(out[1]).toContain('Netflix');
+    expect(out[2]).toContain('"GPay"');
   });
 
-  it('escapes quotes and commas rather than breaking the row', () => {
-    const csv = toCSV([row({ name: 'Bob "Cafe", Delhi' })]);
-    expect(csv).toContain('"Bob ""Cafe"", Delhi"');
-    expect(csv.trim().split('\r\n')).toHaveLength(2);
+  it('keeps quotes and commas inside their cell', () => {
+    const out = lines(csv({ expenses: [spend({ merchant: 'Bob "Cafe", Delhi' })] }));
+    expect(out[1]).toContain('"Bob ""Cafe"", Delhi"');
   });
 
-  // Merchant names come from scanned email, which is to say from strangers, and
-  // a cell starting with = is executable in Excel, Sheets and LibreOffice.
-  it('defuses spreadsheet formulas', () => {
-    for (const evil of ['=HYPERLINK("http://x","c")', '+1+1', '-1+1', '@SUM(A1)']) {
-      const csv = toCSV([row({ name: evil })]);
-      expect(csv).toContain('"\'' + evil.replace(/"/g, '""'));
+  it('stops a name from running as a spreadsheet formula', () => {
+    for (const name of ['=HYPERLINK("http://x","c")', '+1+1', '-1+1', '@SUM(A1)']) {
+      expect(csv({ expenses: [spend({ merchant: name })] })).toContain(`"'${name.replace(/"/g, '""')}`);
     }
   });
 
-  it('is still valid with no rows', () => {
-    expect(toCSV([]).trim().split('\r\n')).toHaveLength(1);
-  });
-});
-
-describe('monthlyReport', () => {
-  const fmt = (n: number): string => 'Rs' + Math.round(n);
-  const base = {
-    monthLabel: 'August 2026', spent: 18000, subscriptionCost: 2400, total: 20400,
-    byCategory: [['Food', 9000], ['Shopping', 6000]] as [string, number][],
-    topMerchants: [['Swiggy', 5000]] as [string, number][],
-    transactionCount: 34, budget: null as number | null,
-  };
-
-  it('leads with the total', () => {
-    expect(monthlyReport(base, fmt).split('\n')[2]).toContain('Rs20400');
+  it('reads the brand out of a method saved by an older version', () => {
+    expect(csv({ subs: [sub({ payment_method: 'upi|Google Pay||1' })] })).toContain('"Google Pay"');
   });
 
-  it('says by how much the budget was missed', () => {
-    expect(monthlyReport({ ...base, budget: 18000 }, fmt)).toContain('over by Rs2400');
+  it('lists income, and a loan with what came back', () => {
+    const out = lines(csv({ incomes: [income], loans: [loan] }));
+    expect(out[1]).toMatch(/"Money in","Salary","62000.00".*"monthly"/);
+    expect(out[2]).toMatch(/"Lent","Rahul","5000.00".*"Open","Due 2026-09-03"/);
+    expect(out[3]).toMatch(/"Got back","Rahul","2000.00".*"2026-08-20","GPay"/);
   });
 
-  it('says when it was met', () => {
-    expect(monthlyReport({ ...base, budget: 25000 }, fmt)).toContain('under by Rs4600');
-  });
-
-  it('leaves the budget line out entirely when none is set', () => {
-    expect(monthlyReport(base, fmt)).not.toContain('Budget');
-  });
-
-  it('does not divide by zero in an empty month', () => {
-    const text = monthlyReport(
-      {
-        ...base, spent: 0, subscriptionCost: 0, total: 0,
-        byCategory: [['Food', 0]], transactionCount: 0,
-      },
-      fmt,
-    );
-    expect(text).not.toContain('NaN');
-  });
-});
-
-describe('exportFilename', () => {
-  it('sorts chronologically and carries no spaces', () => {
-    expect(exportFilename('all', '2026-08')).toBe('suborganizer-all-2026-08.csv');
+  it('is only a header when there is nothing to export', () => {
+    expect(lines(csv({}))).toHaveLength(1);
   });
 });

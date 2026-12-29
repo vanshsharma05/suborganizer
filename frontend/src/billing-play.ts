@@ -28,28 +28,11 @@
  *   whether the user picked monthly or yearly. Which plan they took lives in the
  *   offer token, and nothing above this file needs it: both grant the same
  *   access, and the store — not us — decides what to charge next cycle.
- *
- * ---------------------------------------------------------- shape-defensive --
- *
- * `subscriptionOfferDetails` has been renamed across expo-iap versions (it has
- * appeared as `subscriptionOfferDetails` and as `subscriptionOfferDetailsAndroid`)
- * and none of it can be verified from this machine — there is no Android device
- * and no way to run the native module here. So the offer is read through
- * `offersOf`, which accepts either shape and returns nothing rather than throwing
- * when it recognises neither.
- *
- * That is not defensiveness for its own sake: getting it wrong yields a buy
- * button that is permanently disabled with no error, which is exactly the class
- * of bug that reaches production because it looks like "the products are not
- * live yet". `plans()` returning empty is handled — see `canSell` in
- * purchases.tsx — so the failure degrades to an unlocked app rather than a
- * locked one nobody can pay to open.
  */
 
 import { Platform } from 'react-native';
 import {
   ErrorCode,
-  endConnection,
   fetchProducts,
   finishTransaction,
   getAvailablePurchases,
@@ -61,6 +44,7 @@ import {
   type Purchase as IapPurchase,
 } from 'expo-iap';
 import { isPlanId, SUBSCRIPTION_ID, type PlanId } from './entitlements';
+import { bestOffers } from './offers';
 import type { Plan, Purchase, PurchaseResult, Store } from './billing';
 
 /** Resolved by whichever of the two listeners fires first. */
@@ -68,7 +52,6 @@ type Deferred = { settle: (r: PurchaseResult) => void };
 
 let pending: Deferred | null = null;
 let connecting: Promise<boolean> | null = null;
-let listeners: { remove: () => void }[] = [];
 
 /**
  * Offer tokens by base plan, filled by `plans()` and read by `buy()`.
@@ -90,8 +73,7 @@ function settle(result: PurchaseResult): void {
  * Connects once and keeps the connection.
  *
  * Memoised on the promise rather than on a boolean so that two screens mounting
- * at the same time — the scan gate and the savings paywall both ask on first
- * render — share one connection attempt instead of racing to open two.
+ * at the same time share one connection attempt instead of racing to open two.
  */
 function connect(): Promise<boolean> {
   if (connecting) return connecting;
@@ -99,28 +81,20 @@ function connect(): Promise<boolean> {
   connecting = (async () => {
     await initConnection();
 
-    listeners = [
-      purchaseUpdatedListener((purchase: IapPurchase) => {
-        void handlePurchase(purchase);
-      }),
-      purchaseErrorListener((error: ExpoPurchaseError) => {
-        settle(
-          error.code === ErrorCode.UserCancelled
-            ? { status: 'cancelled' }
-            : error.code === ErrorCode.AlreadyOwned
-              // Subscribed but not delivered — the usual cause is a reinstall
-              // where the acknowledgement never landed. Treating it as success
-              // is correct: they are paying, and the next `active()` read
-              // confirms it and hands back the real token.
-              ? {
-                  status: 'failed',
-                  reason:
-                    'You are already subscribed. Open Account and tap Restore purchases.',
-                }
-              : { status: 'failed', reason: friendly(error) },
-        );
-      }),
-    ];
+    // Kept for as long as the app runs, so neither is ever removed.
+    purchaseUpdatedListener((purchase: IapPurchase) => {
+      void handlePurchase(purchase);
+    });
+    purchaseErrorListener((error: ExpoPurchaseError) => {
+      if (error.code === ErrorCode.UserCancelled) return settle({ status: 'cancelled' });
+      settle({
+        status: 'failed',
+        // Usually a reinstall: they are paying, and this phone does not know yet.
+        reason: error.code === ErrorCode.AlreadyOwned
+          ? 'You already have Pro. Open your profile and tap Restore purchase.'
+          : friendly(error),
+      });
+    });
 
     return true;
   })().catch(() => {
@@ -161,7 +135,7 @@ async function handlePurchase(purchase: IapPurchase): Promise<void> {
       : {
           status: 'failed',
           reason:
-            'Google Play did not return a receipt. If you were charged, open Account and tap Restore purchases.',
+            'Google Play did not return a receipt. If you were charged, open your profile and tap Restore purchase.',
         },
   );
 }
@@ -177,33 +151,6 @@ function planOf(purchase: IapPurchase): PlanId | null {
   const any = purchase as unknown as Record<string, unknown>;
   const raw = any.basePlanIdAndroid ?? any.basePlanId;
   return typeof raw === 'string' && isPlanId(raw) ? raw : null;
-}
-
-/** Subscription offers, under either of the names expo-iap has used for them. */
-function offersOf(product: unknown): { basePlanId: string; offerToken: string; price: string }[] {
-  const any = product as Record<string, unknown> | null;
-  if (!any) return [];
-
-  const raw = any.subscriptionOfferDetailsAndroid ?? any.subscriptionOfferDetails;
-  if (!Array.isArray(raw)) return [];
-
-  return raw.flatMap((entry): { basePlanId: string; offerToken: string; price: string }[] => {
-    const o = entry as Record<string, unknown>;
-    const basePlanId = o.basePlanId;
-    const offerToken = o.offerToken ?? o.offerIdToken;
-    if (typeof basePlanId !== 'string' || typeof offerToken !== 'string') return [];
-
-    // The price lives at the end of a three-deep optional chain, and the phase
-    // that matters is the last one: an offer with a free trial or an introductory
-    // rate lists those first, and quoting the introductory price as the price is
-    // how a ₹59 subscription advertises itself as ₹0.
-    const phases = (o.pricingPhases as Record<string, unknown> | undefined)?.pricingPhaseList;
-    const list = Array.isArray(phases) ? phases : [];
-    const last = list[list.length - 1] as Record<string, unknown> | undefined;
-    const price = last?.formattedPrice;
-
-    return typeof price === 'string' ? [{ basePlanId, offerToken, price }] : [];
-  });
 }
 
 function friendly(error: ExpoPurchaseError): string {
@@ -223,18 +170,10 @@ function friendly(error: ExpoPurchaseError): string {
 }
 
 async function loadPlans(): Promise<Plan[]> {
-  const fetched = await fetchProducts({ skus: [SUBSCRIPTION_ID], type: 'subs' });
-  const list = Array.isArray(fetched) ? fetched : [];
-
-  const out: Plan[] = [];
-  for (const product of list) {
-    for (const offer of offersOf(product)) {
-      if (!isPlanId(offer.basePlanId)) continue;
-      offerTokens.set(offer.basePlanId, offer.offerToken);
-      out.push({ id: offer.basePlanId, price: offer.price, offerToken: offer.offerToken });
-    }
-  }
-  return out;
+  const products = (await fetchProducts({ skus: [SUBSCRIPTION_ID], type: 'subs' })) ?? [];
+  const offers = products.flatMap(bestOffers);
+  for (const offer of offers) offerTokens.set(offer.id, offer.offerToken);
+  return offers;
 }
 
 export const playStore: Store = {
@@ -306,7 +245,7 @@ export const playStore: Store = {
         once({
           status: 'failed',
           reason:
-            'Google Play did not respond. If you were charged, open Account and tap Restore purchases.',
+            'Google Play did not respond. If you were charged, open your profile and tap Restore purchase.',
         });
       }, 180_000);
 
@@ -328,20 +267,3 @@ export const playStore: Store = {
     });
   },
 };
-
-/**
- * Releases the native connection and the two purchase listeners.
- *
- * Nothing calls this: the app holds the connection for its whole lifetime and
- * the OS reclaims everything on exit. It stays because `listeners` is captured
- * for exactly one purpose — being removable — and dropping this would leave
- * handles nothing in the process could ever release.
- */
-export async function disconnectPlay(): Promise<void> {
-  listeners.forEach((l) => l.remove());
-  listeners = [];
-  connecting = null;
-  pending = null;
-  offerTokens.clear();
-  await endConnection().catch(() => {});
-}

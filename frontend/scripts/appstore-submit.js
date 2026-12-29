@@ -54,9 +54,7 @@ function token() {
    *
    * Node signs ECDSA as DER by default. A DER signature is perfectly
    * well-formed and Apple rejects every one of them, because ES256 wants the
-   * raw r||s pair. The same trap is documented in verify-asc-key.js and in the
-   * Deno edge function, and it is worth writing down a third time because the
-   * failure looks like a bad key rather than a bad encoding.
+   * raw r||s pair. The failure looks like a bad key rather than a bad encoding.
    */
   const sig = crypto.sign('sha256', Buffer.from(input), {
     key: fs.readFileSync(KEY_PATH, 'utf8'),

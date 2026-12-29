@@ -2,7 +2,7 @@
   "expo": {
     "name": "SubOrganizer",
     "slug": "suborganizer",
-    "version": "1.6.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": [
@@ -10,7 +10,7 @@
       "com.suborganizer.app",
       "com.googleusercontent.apps.935820170470-evvedc5smq09brul8afcf8f0cl4rdthq"
     ],
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": false,
@@ -24,7 +24,8 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
-        "backgroundColor": "#D36043"
+        "monochromeImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#0F0E14"
       },
       "edgeToEdgeEnabled": true,
       "package": "com.suborganizer.app",
@@ -43,12 +44,55 @@
       "expo-apple-authentication",
       "@react-native-google-signin/google-signin",
       [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Inter Tight",
+                "fontDefinitions": [
+                  {
+                    "path": "./assets/fonts/InterTight-Regular.ttf",
+                    "weight": 400
+                  },
+                  {
+                    "path": "./assets/fonts/InterTight-Medium.ttf",
+                    "weight": 500
+                  },
+                  {
+                    "path": "./assets/fonts/InterTight-SemiBold.ttf",
+                    "weight": 600
+                  },
+                  {
+                    "path": "./assets/fonts/InterTight-Bold.ttf",
+                    "weight": 700
+                  },
+                  {
+                    "path": "./assets/fonts/InterTight-ExtraBold.ttf",
+                    "weight": 800
+                  }
+                ]
+              }
+            ]
+          },
+          "ios": {
+            "fonts": [
+              "./assets/fonts/InterTight-Regular.ttf",
+              "./assets/fonts/InterTight-Medium.ttf",
+              "./assets/fonts/InterTight-SemiBold.ttf",
+              "./assets/fonts/InterTight-Bold.ttf",
+              "./assets/fonts/InterTight-ExtraBold.ttf"
+            ]
+          }
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 200,
+          "imageWidth": 170,
           "resizeMode": "contain",
-          "backgroundColor": "#FDFBF7"
+          "backgroundColor": "#0F0E14"
         }
       ]
     ],

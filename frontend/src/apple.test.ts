@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   describeAppleError, FALLBACK_NAME, fullNameFrom, greetingName,
-  isMachineAddress, isRelayAddress, nameToStore, wasCancelled,
+  isMachineAddress, nameToStore, wasCancelled,
 } from './apple';
 
 describe('fullNameFrom', () => {
@@ -34,20 +34,6 @@ describe('fullNameFrom', () => {
 
   it('trims the padding Apple sometimes includes', () => {
     expect(fullNameFrom({ givenName: '  Vansh ', familyName: ' Sharma  ' })).toBe('Vansh Sharma');
-  });
-});
-
-describe('isRelayAddress', () => {
-  it('recognises Hide My Email', () => {
-    expect(isRelayAddress('a4f9c2e1b8@privaterelay.appleid.com')).toBe(true);
-    expect(isRelayAddress('A4F9C2E1B8@PrivateRelay.AppleID.com')).toBe(true);
-  });
-
-  it('leaves ordinary addresses alone', () => {
-    expect(isRelayAddress('vansh@icloud.com')).toBe(false);
-    expect(isRelayAddress('vansh@gmail.com')).toBe(false);
-    expect(isRelayAddress(null)).toBe(false);
-    expect(isRelayAddress(undefined)).toBe(false);
   });
 });
 

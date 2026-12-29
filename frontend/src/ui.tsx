@@ -1,861 +1,682 @@
-/**
- * The component vocabulary.
- *
- * Every screen is built from these and adds nothing of its own beyond layout, so
- * a change to how a button feels is one edit rather than eleven. The rules they
- * all follow are in theme.ts; the short version is that surfaces are lifted with
- * shadow rather than outlined, and coral is spent on one thing per screen.
- *
- * Anything that responds to a finger goes through `Press` from motion.tsx, so
- * touch feedback and haptics are uniform and cannot be forgotten.
- */
+/** The pieces every screen is built from. */
 
-import React, { useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator, StyleSheet, Text, TextInput, View,
-  type StyleProp, type ViewStyle,
-} from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image } from 'expo-image';
+import { useRouter } from 'expo-router';
+import React, { useEffect, useState } from 'react';
+import {
+  ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet,
+  TextInput, View, type RefreshControlProps, type StyleProp, type TextInputProps, type ViewStyle,
+} from 'react-native';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
-  FadeIn, interpolateColor, useAnimatedStyle, useSharedValue, withSpring,
+  Easing, FadeIn, useAnimatedStyle, useSharedValue, withSpring, withTiming,
 } from 'react-native-reanimated';
-import { theme } from './theme';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
+import { categoryOf } from './categories';
+import { personKey } from './loans';
 import { Press } from './motion';
-import type { Subscription } from './api';
+import { serviceNamed } from './services';
+import { FONT, MAX_FONT_SCALE, Text } from './text';
+import { GUTTER, motion, NAV, radius, themed, useTheme } from './theme';
 
-type Icon = keyof typeof Ionicons.glyphMap;
+export type Icon = keyof typeof Ionicons.glyphMap;
 
-// ------------------------------------------------------------------ avatar --
+// ------------------------------------------------------------------ headers --
 
-// Only the three fields the avatar actually draws from, so callers holding
-// something subscription-shaped — a Gmail scan candidate, say — can use it.
-type Brandable = Pick<Subscription, 'name'> & Partial<Pick<Subscription, 'domain' | 'brand_color'>>;
-
-export function BrandAvatar({ sub, size = 44 }: { sub: Brandable; size?: number }) {
-  const initial = sub.name.charAt(0).toUpperCase();
-  const bg = sub.brand_color || theme.color.brand;
-  const [srcIdx, setSrcIdx] = useState(0);
-
-  // Reset when the row shows a different brand. FlatList recycles this
-  // component, so a domain that had exhausted its logo sources left the next
-  // subscription stuck on its initial even though its own logo was fine.
-  const [seenDomain, setSeenDomain] = useState(sub.domain);
-  if (seenDomain !== sub.domain) {
-    setSeenDomain(sub.domain);
-    setSrcIdx(0);
-  }
-
-  // Google first, Clearbit second. Every miss costs a failed request and a
-  // setState that re-renders the row, and Clearbit answers for far fewer domains
-  // than it used to — leading with it meant a list of a dozen subscriptions
-  // opened with a dozen doomed requests and a dozen re-renders before showing a
-  // single logo. Google's favicon service resolves for essentially anything with
-  // a website, so the common case is now one request and no re-render.
-  const sources = sub.domain
-    ? [
-        `https://www.google.com/s2/favicons?domain=${sub.domain}&sz=128`,
-        `https://logo.clearbit.com/${sub.domain}`,
-      ]
-    : [];
-
-  const showFallback = !sub.domain || srcIdx >= sources.length;
-
-  return (
-    <View
-      style={[
-        avatarStyles.wrap,
-        {
-          width: size,
-          height: size,
-          // Squircle-ish. A radius near a third of the side is the shape both
-          // app stores use for icons, so logos sit in it without looking cropped.
-          borderRadius: size * 0.32,
-          backgroundColor: showFallback ? bg : theme.color.raised,
-        },
-      ]}
-    >
-      {showFallback ? (
-        <Text style={{ color: '#FFFFFF', fontSize: size * 0.4, fontWeight: '800' }}>{initial}</Text>
-      ) : (
-        <Image
-          source={{ uri: sources[srcIdx] }}
-          style={{ width: size * 0.72, height: size * 0.72, borderRadius: size * 0.2 }}
-          contentFit="contain"
-          transition={220}
-          onError={() => setSrcIdx((i) => i + 1)}
-          cachePolicy="memory-disk"
-        />
-      )}
-    </View>
-  );
+/** Leaves the screen, or goes home when it was opened from outside the app. */
+export function useClose(): () => void {
+  const router = useRouter();
+  return () => (router.canGoBack() ? router.back() : router.replace('/home'));
 }
 
-const avatarStyles = StyleSheet.create({
-  wrap: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-    // No shadow here, deliberately. `overflow: hidden` plus a rounded shape plus
-    // Android `elevation` forces an offscreen render pass, and this component
-    // appears thirty times on a scrolling list — it was the single most
-    // expensive thing on the Subs screen. The card underneath already supplies
-    // the depth; a 44px tile does not need its own.
-  },
-});
-
-// ----------------------------------------------------------------- buttons --
-
-export type ButtonVariant = 'primary' | 'dark' | 'tinted' | 'ghost' | 'danger';
-
-/**
- * The one button.
- *
- * Variants rather than separate components, because the moment there are three
- * button components there are three slightly different heights.
- */
-export function Button({
-  label, onPress, variant = 'primary', icon, iconAfter, loading, disabled, full = true, size = 'lg', testID, style,
-}: {
-  label: string;
-  onPress: () => void;
-  variant?: ButtonVariant;
-  icon?: Icon;
-  iconAfter?: Icon;
-  loading?: boolean;
-  disabled?: boolean;
-  full?: boolean;
-  size?: 'lg' | 'md' | 'sm';
-  testID?: string;
-  style?: StyleProp<ViewStyle>;
-}) {
-  const height = size === 'lg' ? 56 : size === 'md' ? 46 : 38;
-  const fontSize = size === 'lg' ? 15.5 : size === 'md' ? 14 : 13;
-  const gradient =
-    variant === 'primary' ? theme.color.coralGradient :
-    variant === 'dark' ? theme.color.inkGradient : null;
-
-  const flat =
-    variant === 'tinted' ? theme.color.brandTint :
-    variant === 'danger' ? theme.color.errorTint :
-    'transparent';
-
-  const fg =
-    variant === 'primary' || variant === 'dark' ? '#FFFFFF' :
-    variant === 'danger' ? theme.color.error :
-    variant === 'tinted' ? theme.color.brandDeep :
-    theme.color.ink;
-
-  const inner = (
-    <>
-      {loading ? (
-        <ActivityIndicator color={fg} size="small" />
-      ) : (
-        <>
-          {icon && <Ionicons name={icon} size={fontSize + 3} color={fg} />}
-          <Text
-            style={[btn.label, { color: fg, fontSize }, gradient != null && btn.labelOnGradient]}
-            numberOfLines={1}
-          >
-            {label}
-          </Text>
-          {iconAfter && <Ionicons name={iconAfter} size={fontSize + 3} color={fg} />}
-        </>
-      )}
-    </>
-  );
-
-  /*
-   * The horizontal padding belongs to the pill, not to the Press around it.
-   *
-   * It used to sit on `shape`, which Press took, while the gradient underneath
-   * reset it to zero — so the coloured pill was drawn exactly as wide as the
-   * glyphs, with the touch target 36pt wider than the thing you could see.
-   * Full-width buttons hid the bug, because `stretch` fills the row whatever the
-   * padding says. Only `full={false}` showed it: "Scan Gmail" on the two empty
-   * states read as a label spilling out of its own background.
-   */
-  const padX = size === 'lg' ? 24 : 18;
-
-  const shape: ViewStyle = {
-    height,
-    borderRadius: theme.radius.pill,
-    alignSelf: full ? 'stretch' : 'flex-start',
+/** Pull down to fetch again, for a list that draws its own scroll view. */
+export function usePull(onRefresh?: () => Promise<void>): RefreshControlProps {
+  const { color } = useTheme();
+  const [refreshing, setRefreshing] = useState(false);
+  return {
+    refreshing,
+    onRefresh: () => {
+      setRefreshing(true);
+      void onRefresh?.().finally(() => setRefreshing(false));
+    },
+    tintColor: color.accent,
+    colors: [color.violet],
+    progressBackgroundColor: color.card,
   };
-
-  return (
-    <Press
-      onPress={onPress}
-      disabled={disabled || loading}
-      // Only the primary button earns a buzz. A secondary or ghost button is
-      // usually "cancel", "not now" or a link, and confirming those by touch is
-      // how an app ends up vibrating at everything.
-      haptic={variant === 'primary' ? 'medium' : 'none'}
-      testID={testID}
-      // `sm` is drawn at 38 so it can sit inside a row without dominating it.
-      // The finger still gets 44.
-      hitSlop={slopFor(height)}
-      style={[
-        shape,
-        variant === 'primary' ? theme.shadow.brand : undefined,
-        style as ViewStyle,
-      ]}
-    >
-      {gradient ? (
-        <LinearGradient
-          colors={gradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={[btn.inner, shape, { paddingHorizontal: padX }]}
-        >
-          {inner}
-        </LinearGradient>
-      ) : (
-        <View
-          style={[
-            btn.inner, shape, { paddingHorizontal: padX, backgroundColor: flat },
-            variant === 'ghost' && { borderWidth: 1.5, borderColor: theme.color.borderStrong },
-          ]}
-        >
-          {inner}
-        </View>
-      )}
-    </Press>
-  );
 }
 
-const btn = StyleSheet.create({
-  inner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
-  label: { fontWeight: '800', letterSpacing: -0.2 },
-  /**
-   * A soft edge under white text on the coral gradient.
-   *
-   * White on the gradient measures 2.02:1 at the light stop and 2.85:1 where the
-   * label actually sits — under the 3:1 that 15.5pt bold needs. The fix that
-   * would satisfy a contrast checker is a darker gradient, and that gradient is
-   * the brand: it is on the splash, the auth hero and three cards, so changing
-   * it here would change the app's identity to settle a button.
-   *
-   * This is the optical answer instead. Be clear about what it does and does
-   * not do: a shadow gives the glyph edges something to sit against and is
-   * genuinely easier to read, but WCAG compares foreground to background and
-   * gives shadows no credit, so the measured figure is still 2.85:1. Kept wide
-   * and faint — a tight dark shadow on a button label reads as letterpress.
-   */
-  labelOnGradient: {
-    textShadowColor: 'rgba(120,38,20,0.32)',
-    textShadowOffset: { width: 0, height: 1 },
-    textShadowRadius: 3,
-  },
-});
-
-/**
- * An opaque strip behind the status bar.
- *
- * Three screens — Account, Savings and Calendar — put the top inset on the
- * scroll content rather than on a pinned header, which is correct for the
- * resting state and wrong the moment anyone scrolls: the rows travel up under a
- * transparent status bar and the clock lands on top of whatever row is passing.
- * On the Account screen that was the Currency row, with the time printed
- * straight through "Indian Rupee".
- *
- * Painted rather than blurred, deliberately. expo-blur was removed from the app
- * for weighing more than it earned, and a blur here would be the only frosted
- * surface in a design that is otherwise flat colour.
- *
- * Nothing on a screen without a top inset, so it costs nothing where it is not
- * needed.
- */
-export function StatusBarScrim({ color = theme.color.surface }: { color?: string }) {
+/** Room to leave at the end of a tab, so the floating bar covers nothing. */
+export function useNavSpace(): number {
   const insets = useSafeAreaInsets();
-  if (insets.top === 0) return null;
-
-  return (
-    <View
-      pointerEvents="none"
-      style={{
-        position: 'absolute',
-        top: 0,
-        left: 0,
-        right: 0,
-        height: insets.top,
-        backgroundColor: color,
-        zIndex: 5,
-      }}
-    />
-  );
+  return NAV.height + NAV.gap * 2 + insets.bottom;
 }
 
-/** The HIG floor for anything a finger has to land on. */
-const MIN_TARGET = 44;
-
-/**
- * The slop that brings a control of `drawn` height up to a 44pt target.
- *
- * Returns 0 once the control is already big enough, so this can be applied
- * unconditionally without inflating targets that are correct on their own.
- */
-function slopFor(drawn: number): number | undefined {
-  const missing = MIN_TARGET - drawn;
-  return missing > 0 ? Math.ceil(missing / 2) : undefined;
-}
-
-/**
- * A circular icon-only control, for headers and row affordances.
- *
- * The drawn circle is 40 by default and the touch target is 44 regardless — the
- * HIG minimum is about the finger, not the ink. A 44pt disc in a header row
- * crowds the title beside it, so the slop grows instead of the button, and a
- * caller passing a smaller `size` gets a wider slop rather than a target nobody
- * can hit.
- */
-export function IconButton({
-  icon, onPress, size = 40, tone = 'neutral', testID, style, accessibilityLabel,
-}: {
-  icon: Icon;
-  onPress: () => void;
-  size?: number;
-  tone?: 'neutral' | 'brand' | 'inverse';
-  testID?: string;
-  style?: StyleProp<ViewStyle>;
-  /** There is no text here to read out, so screen readers need this. */
-  accessibilityLabel?: string;
-}) {
-  const bg =
-    tone === 'brand' ? theme.color.brandTint :
-    tone === 'inverse' ? theme.color.inverse :
-    theme.color.raised;
-  const fg =
-    tone === 'brand' ? theme.color.brandDeep :
-    tone === 'inverse' ? theme.color.onInverse :
-    theme.color.ink;
-
-  return (
-    <Press
-      onPress={onPress}
-      testID={testID}
-      scale={0.92}
-      hitSlop={slopFor(size)}
-      accessibilityLabel={accessibilityLabel}
-      style={style as ViewStyle}
-    >
-      <View
-        style={[
-          {
-            width: size, height: size, borderRadius: size / 2,
-            backgroundColor: bg, alignItems: 'center', justifyContent: 'center',
-          },
-          tone === 'neutral' && theme.shadow.sm,
-        ]}
-      >
-        <Ionicons name={icon} size={size * 0.46} color={fg} />
-      </View>
-    </Press>
-  );
-}
-
-// ------------------------------------------------------------------- cards --
-
-/** A lifted surface. Pressable when given `onPress`, inert otherwise. */
-export function Card({
-  children, onPress, style, padded = true, testID,
-}: {
+/** A page that scrolls, with the same margins as every other page. */
+export function Screen({ children, header, footer, tab = false, onRefresh }: {
   children: React.ReactNode;
-  onPress?: () => void;
-  style?: StyleProp<ViewStyle>;
-  padded?: boolean;
-  testID?: string;
+  /** Stays put while the rest scrolls. A tab has none and starts under the clock. */
+  header?: React.ReactNode;
+  /** Pinned to the bottom, above the keyboard. */
+  footer?: React.ReactNode;
+  /** Has the floating bar at the bottom. */
+  tab?: boolean;
+  onRefresh?: () => Promise<void>;
 }) {
-  const body = (
-    <View style={[card.base, padded && { padding: 16 }, style]}>{children}</View>
-  );
-
-  if (!onPress) return <View testID={testID}>{body}</View>;
-  return (
-    <Press onPress={onPress} testID={testID} scale={0.985}>
-      {body}
-    </Press>
-  );
-}
-
-const card = StyleSheet.create({
-  base: {
-    backgroundColor: theme.color.raised,
-    borderRadius: theme.radius.lg,
-    ...theme.shadow.md,
-  },
-});
-
-/** Small status marker, never interactive — it labels, it is not a control. */
-export function Badge({
-  label, tone = 'neutral', icon,
-}: {
-  label: string;
-  tone?: 'neutral' | 'success' | 'warning' | 'danger' | 'brand' | 'teal';
-  icon?: Icon;
-}) {
-  const map = {
-    neutral: [theme.color.surfaceSecondary, theme.color.inkSoft],
-    success: [theme.color.successTint, theme.color.success],
-    warning: [theme.color.warningTint, theme.color.warning],
-    danger: [theme.color.errorTint, theme.color.error],
-    brand: [theme.color.brandTint, theme.color.brandDeep],
-    teal: [theme.color.brandSecondaryTint, theme.color.brandSecondaryDeep],
-  } as const;
-  const [bg, fg] = map[tone];
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  const navSpace = useNavSpace();
+  const pull = usePull(onRefresh);
 
   return (
-    <View style={[badge.base, { backgroundColor: bg }]}>
-      {icon && <Ionicons name={icon} size={11} color={fg} />}
-      <Text style={[badge.text, { color: fg }]} numberOfLines={1}>{label}</Text>
+    <View style={[s.page, !header && { paddingTop: insets.top }]}>
+      {header}
+      <KeyboardAvoidingView behavior="padding" style={s.fill}>
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[s.pageBody, { paddingBottom: (tab ? navSpace : footer ? 0 : insets.bottom) + 28 }]}
+          refreshControl={onRefresh && <RefreshControl {...pull} />}
+        >
+          {children}
+        </ScrollView>
+        {footer && <View style={[s.footer, { paddingBottom: insets.bottom + 12 }]}>{footer}</View>}
+      </KeyboardAvoidingView>
     </View>
   );
 }
 
-const badge = StyleSheet.create({
-  base: {
-    flexDirection: 'row', alignItems: 'center', gap: 4,
-    paddingHorizontal: 9, paddingVertical: 4.5, borderRadius: theme.radius.pill,
-    alignSelf: 'flex-start',
-  },
-  text: { fontSize: 10.5, fontWeight: '800', letterSpacing: 0.2 },
-});
-
-// ------------------------------------------------------------------ inputs --
-
-/**
- * Search.
- *
- * Filled rather than outlined, and the clear button only exists when there is
- * something to clear — a permanently visible × on an empty field is noise that
- * teaches the eye to ignore that corner.
- */
-export function SearchField({
-  value, onChange, placeholder = 'Search', autoFocus, testID,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  placeholder?: string;
-  autoFocus?: boolean;
-  testID?: string;
+/** The top of a pushed screen: a way out, a title, room for one action. */
+export function Header({ title, close = 'back', onClose, right }: {
+  title?: string;
+  close?: 'back' | 'close';
+  /** Runs instead of leaving, for a form with unsaved changes. */
+  onClose?: () => void;
+  right?: React.ReactNode;
 }) {
-  const [focused, setFocused] = useState(false);
-
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  const leave = useClose();
   return (
-    <View style={[field.search, focused && field.searchFocused]}>
-      <Ionicons
-        name="search"
-        size={17}
-        color={focused ? theme.color.brandPrimary : theme.color.inkMuted}
+    <View style={[s.header, { paddingTop: insets.top + 8 }]}>
+      <IconButton
+        icon={close === 'back' ? 'chevron-back' : 'close'}
+        label={close === 'back' ? 'Back' : 'Close'}
+        onPress={onClose ?? leave}
       />
-      <TextInput
-        value={value}
-        onChangeText={onChange}
-        placeholder={placeholder}
-        placeholderTextColor={theme.color.inkMuted}
-        /*
-         * The caret and the selection highlight.
-         *
-         * Unset, Android draws both in its own accent — a stock blue that
-         * belongs to no part of this app and sits badly against coral. iOS uses
-         * the system tint for the same reason. One prop settles both platforms
-         * on the brand.
-         */
-        selectionColor={theme.color.brandPrimary}
-        style={field.searchInput}
-        autoCapitalize="none"
-        autoCorrect={false}
-        autoFocus={autoFocus}
-        returnKeyType="search"
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        testID={testID}
-      />
-      {value.length > 0 && (
-        <Animated.View entering={FadeIn.duration(140)}>
-          <Press onPress={() => onChange('')} scale={0.85} testID="search-clear">
-            <Ionicons name="close-circle" size={18} color={theme.color.inkMuted} />
-          </Press>
-        </Animated.View>
-      )}
+      <Text kind="heading" center style={s.headerTitle} numberOfLines={1} accessibilityRole="header">
+        {title}
+      </Text>
+      <View style={s.headerRight}>{right}</View>
     </View>
   );
 }
 
-/** Labelled text input. */
-export function Field({
-  label, value, onChangeText, placeholder, keyboardType, secureTextEntry, autoCapitalize,
-  prefix, multiline, testID, error,
-}: {
-  label: string;
-  value: string;
-  onChangeText: (v: string) => void;
-  placeholder?: string;
-  keyboardType?: 'default' | 'numeric' | 'email-address' | 'decimal-pad';
-  secureTextEntry?: boolean;
-  autoCapitalize?: 'none' | 'words' | 'sentences';
-  prefix?: string;
-  multiline?: boolean;
-  testID?: string;
-  error?: string;
-}) {
-  const [focused, setFocused] = useState(false);
-
+/** The top of a tab. */
+export function TabTitle({ title, right }: { title: string; right?: React.ReactNode }) {
+  const s = useStyles();
   return (
-    <View style={{ gap: 7 }}>
-      <Text style={field.label}>{label}</Text>
-      <View
-        style={[
-          field.box,
-          focused && field.boxFocused,
-          error !== undefined && { borderColor: theme.color.error },
-          multiline === true && { height: 96, alignItems: 'flex-start', paddingTop: 14 },
-        ]}
-      >
-        {prefix !== undefined && <Text style={field.prefix}>{prefix}</Text>}
-        <TextInput
-          value={value}
-          onChangeText={onChangeText}
-          placeholder={placeholder}
-          placeholderTextColor={theme.color.inkMuted}
-          selectionColor={theme.color.brandPrimary}
-          keyboardType={keyboardType}
-          secureTextEntry={secureTextEntry}
-          autoCapitalize={autoCapitalize}
-          multiline={multiline}
-          style={[field.input, multiline === true && { height: '100%', textAlignVertical: 'top' }]}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          testID={testID}
-        />
-      </View>
-      {error !== undefined && <Text style={field.error}>{error}</Text>}
+    <View style={s.tabTitle}>
+      <Text kind="title" accessibilityRole="header" style={s.fill}>{title}</Text>
+      {right && <View style={s.tabAction}>{right}</View>}
     </View>
   );
 }
 
-const field = StyleSheet.create({
-  search: {
-    flexDirection: 'row', alignItems: 'center', gap: 10,
-    height: 48, paddingHorizontal: 16, borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.raised,
-    borderWidth: 1.5, borderColor: 'transparent',
-    ...theme.shadow.sm,
-  },
-  searchFocused: { borderColor: theme.color.brand },
-  searchInput: {
-    flex: 1, color: theme.color.ink, fontSize: 15, fontWeight: '600',
-    padding: 0, includeFontPadding: false,
-  },
-
-  label: { ...theme.type.overline, color: theme.color.inkMuted },
-  box: {
-    flexDirection: 'row', alignItems: 'center', gap: 8,
-    height: 54, paddingHorizontal: 16, borderRadius: theme.radius.md,
-    backgroundColor: theme.color.raised,
-    borderWidth: 1.5, borderColor: theme.color.border,
-  },
-  boxFocused: { borderColor: theme.color.brand },
-  prefix: { color: theme.color.inkMuted, fontSize: 16, fontWeight: '700' },
-  input: {
-    flex: 1, color: theme.color.ink, fontSize: 16, fontWeight: '600',
-    padding: 0, includeFontPadding: false,
-  },
-  error: { color: theme.color.error, ...theme.type.caption },
-});
-
-/** Two-to-four exclusive options. Wider than that, use Chips. */
-/**
- * A choice between two and four things, with one indicator that travels.
- *
- * Every measurement here is explicit, and that is deliberate. The first attempt
- * put `flex: 1` on `Press`, which forwards its style to an inner view rather
- * than to the Pressable — so the slots sized to their own text and bunched left
- * while the pill, correctly placed at a third of the track, pointed at nothing.
- * The row child that has to own the third is a plain View, and nothing in this
- * component depends on a child's intrinsic size.
- *
- * The label is one Text whose colour is interpolated on the same spring as the
- * pill, rather than two stacked and crossfaded. Two would need absolute
- * positioning to overlap, and an absolutely positioned label inside a slot that
- * has not been given a width is how "Monthly" became "Month...".
- */
-export function Segmented<T extends string>({
-  options, value, onChange, tone = 'paper', testID,
-}: {
-  options: { value: T; label: string }[];
-  value: T;
-  onChange: (v: T) => void;
-  /**
-   * `onBrand` is the same control sitting on the coral gradient, where a paper
-   * track disappears and dark ink is unreadable. Sign-in used to hand-roll its
-   * own version for this reason, which is how it ended up the only segmented
-   * control in the app that never animated.
-   */
-  tone?: 'paper' | 'onBrand';
-  testID?: string;
-}) {
-  const [rowWidth, setRowWidth] = useState(0);
-  const index = Math.max(0, options.findIndex((o) => o.value === value));
-  const slot = rowWidth > 0 ? rowWidth / options.length : 0;
-  const dark = tone === 'onBrand';
-
-  const x = useSharedValue(0);
-  const placed = useRef(false);
-
-  useEffect(() => {
-    if (slot === 0) return;
-    const target = index * slot;
-    // The first placement is a fact, not a transition — otherwise the pill
-    // slides in from the left every time the screen mounts.
-    if (!placed.current) {
-      placed.current = true;
-      x.value = target;
-      return;
-    }
-    x.value = withSpring(target, theme.motion.enter);
-  }, [index, slot, x]);
-
-  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
-
-  return (
-    <View style={[seg.track, dark && seg.trackOnBrand]} testID={testID}>
-      <View style={seg.row} onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}>
-        {slot > 0 && (
-          <Animated.View
-            style={[
-              seg.pill,
-              dark && seg.pillOnBrand,
-              { width: slot - SEG_INSET * 2, left: SEG_INSET },
-              pill,
-            ]}
-            pointerEvents="none"
-          />
-        )}
-
-        {options.map((o) => (
-          // The plain View is the row child, so it — not the Pressable inside
-          // it — is what takes an equal share of the track.
-          <View key={o.value} style={seg.slot}>
-            <SegItem
-              label={o.label}
-              active={o.value === value}
-              dark={dark}
-              onPress={() => onChange(o.value)}
-              testID={`${testID ?? 'seg'}-${o.value}`}
-            />
-          </View>
-        ))}
-      </View>
-    </View>
-  );
-}
-
-function SegItem({
-  label, active, dark, onPress, testID,
-}: {
-  label: string; active: boolean; dark: boolean; onPress: () => void; testID: string;
-}) {
-  const on = useSharedValue(active ? 1 : 0);
-
-  useEffect(() => {
-    on.value = withSpring(active ? 1 : 0, theme.motion.enter);
-  }, [active, on]);
-
-  const idle = dark ? 'rgba(255,255,255,0.82)' : theme.color.inkSoft;
-  const lit = dark ? theme.color.brandDeep : theme.color.ink;
-
-  // Colour only. Weight stays put: animating it would change the text's width
-  // mid-flight and re-run the truncation on every tap.
-  const label$ = useAnimatedStyle(() => ({
-    color: interpolateColor(on.value, [0, 1], [idle, lit]),
-  }));
-
-  return (
-    <Press
-      onPress={onPress}
-      scale={1}
-      haptic="selection"
-      style={seg.press}
-      accessibilityLabel={label}
-      testID={testID}
-    >
-      <Animated.Text style={[seg.label, label$]} numberOfLines={1}>
-        {label}
-      </Animated.Text>
-    </Press>
-  );
-}
-
-/** One height for the row, the slots and the pill, so none can disagree. */
-const SEG_H = 40;
-/** Breathing room between the travelling pill and the edge of its slot. */
-const SEG_INSET = 3;
-
-const seg = StyleSheet.create({
-  track: {
-    padding: 4,
-    backgroundColor: theme.color.surfaceSecondary,
-    borderRadius: theme.radius.pill,
-  },
-  trackOnBrand: { backgroundColor: 'rgba(0,0,0,0.22)' },
-  row: { flexDirection: 'row', height: SEG_H },
-  slot: { flex: 1, height: SEG_H },
-  press: {
-    height: SEG_H,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  pill: {
-    position: 'absolute', top: 0, height: SEG_H,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.raised,
-    ...theme.shadow.sm,
-  },
-  pillOnBrand: { backgroundColor: '#FFFFFF' },
-  label: {
-    fontSize: 13, fontWeight: '700',
-    letterSpacing: -0.1, textAlign: 'center',
-  },
-});
-
-// ------------------------------------------------------------------ layout --
-
-export function SectionHeader({
-  title, action, onAction, count,
-}: {
+export function SectionTitle({ title, action, onAction }: {
   title: string;
   action?: string;
   onAction?: () => void;
-  count?: number;
 }) {
+  const s = useStyles();
   return (
-    <View style={section.row}>
-      <Text style={section.title}>{title}</Text>
-      {/* A count of nothing is not information. The section under it already
-          says so, in words. */}
-      {count !== undefined && count > 0 && <Text style={section.count}>{count}</Text>}
-      <View style={{ flex: 1 }} />
-      {action !== undefined && onAction !== undefined && (
-        <Press onPress={onAction} scale={0.94}>
-          <Text style={section.action}>{action}</Text>
+    <View style={s.section}>
+      <Text kind="heading" accessibilityRole="header" style={s.fill}>{title}</Text>
+      {action && (
+        <Press onPress={onAction} hitSlop={12}>
+          <Text kind="label" tone="accent">{action}</Text>
         </Press>
       )}
     </View>
   );
 }
 
-const section = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
-  title: { ...theme.type.title3, color: theme.color.ink },
-  count: {
-    ...theme.type.caption, color: theme.color.inkMuted, fontWeight: '800',
-    backgroundColor: theme.color.surfaceSecondary,
-    paddingHorizontal: 7, paddingVertical: 2, borderRadius: theme.radius.pill,
-    overflow: 'hidden',
-  },
-  action: { color: theme.color.brandPrimary, fontSize: 13, fontWeight: '800' },
-});
+// ------------------------------------------------------------------ buttons --
 
-/** The state a list is in before it has anything to show. */
-export function EmptyState({
-  icon, title, body, actionLabel, onAction, tone = 'brand', testID,
-}: {
+export function Button({ label, onPress, look = 'filled', icon, busy, disabled, style, testID }: {
+  label: string;
+  onPress: () => void;
+  /** `night` and `white` are for the dark areas. */
+  look?: 'filled' | 'soft' | 'plain' | 'danger' | 'night' | 'white';
+  icon?: Icon;
+  busy?: boolean;
+  disabled?: boolean;
+  style?: StyleProp<ViewStyle>;
+  testID?: string;
+}) {
+  const s = useStyles();
+  const { color } = useTheme();
+  const [fill, ink] = {
+    filled: [color.fill, color.onFill],
+    soft: [color.tint, color.accent],
+    plain: ['transparent', color.ink],
+    danger: [color.badTint, color.bad],
+    night: [color.nightRaised, color.onNight],
+    white: ['#FFFFFF', '#0F0E14'],
+  }[look];
+
+  return (
+    <Press
+      onPress={onPress}
+      haptic={look === 'filled' || look === 'white' ? 'press' : undefined}
+      disabled={disabled || busy}
+      style={[s.button, { backgroundColor: fill }, style]}
+      label={label}
+      testID={testID}
+    >
+      {busy ? (
+        <ActivityIndicator color={ink} />
+      ) : (
+        <>
+          {icon && <Ionicons name={icon} size={20} color={ink} />}
+          <Text kind="strong" numberOfLines={1} style={[s.shrink, { color: ink }]}>{label}</Text>
+        </>
+      )}
+    </Press>
+  );
+}
+
+export function IconButton({ icon, label, onPress, tone = 'ink', disabled, testID }: {
+  icon: Icon;
+  label: string;
+  onPress: () => void;
+  tone?: 'ink' | 'bad';
+  disabled?: boolean;
+  testID?: string;
+}) {
+  const s = useStyles();
+  const { color } = useTheme();
+  return (
+    <Press onPress={onPress} scale={0.9} label={label} disabled={disabled} style={s.iconButton} testID={testID}>
+      <Ionicons name={icon} size={22} color={color[tone]} />
+    </Press>
+  );
+}
+
+/** A pill that can be picked. */
+export function Chip({ label, icon, selected = false, onPress, role = 'radio', testID }: {
+  label: string;
+  icon?: Icon;
+  selected?: boolean;
+  onPress: () => void;
+  role?: 'radio' | 'button';
+  testID?: string;
+}) {
+  const s = useStyles();
+  const { color } = useTheme();
+  return (
+    <Press
+      onPress={onPress}
+      haptic="select"
+      role={role}
+      selected={selected}
+      label={label}
+      style={[s.chip, selected && s.chipOn]}
+      testID={testID}
+    >
+      {icon && <Ionicons name={icon} size={18} color={selected ? color.onFill : color.soft} />}
+      <Text kind="label" tone={selected ? 'onFill' : 'ink'} numberOfLines={1}>{label}</Text>
+    </Press>
+  );
+}
+
+/** Two to four choices in a row, with a pill that slides to the chosen one. */
+export function Segmented<T extends string>({ options, value, onChange, style }: {
+  options: readonly { value: T; label: string }[];
+  value: T;
+  onChange: (next: T) => void;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const s = useStyles();
+  const [width, setWidth] = useState(0);
+  const at = Math.max(0, options.findIndex((o) => o.value === value));
+  const slot = (width - 8) / options.length;
+  const x = useSharedValue(at);
+
+  useEffect(() => {
+    x.value = withSpring(at, motion.press);
+  }, [at, x]);
+
+  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * slot }] }));
+
+  return (
+    <View style={[s.segments, style]} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      {width > 0 && <Animated.View style={[s.segmentPill, { width: slot }, pill]} />}
+      {options.map((o) => (
+        <Press
+          key={o.value}
+          onPress={() => onChange(o.value)}
+          haptic="select"
+          role="radio"
+          selected={o.value === value}
+          label={o.label}
+          style={s.segment}
+          testID={`segment-${o.value}`}
+        >
+          <Text kind="label" tone={o.value === value ? 'ink' : 'muted'} numberOfLines={1}>{o.label}</Text>
+        </Press>
+      ))}
+    </View>
+  );
+}
+
+export function Toggle({ on, onChange, label }: {
+  on: boolean;
+  onChange: (next: boolean) => void;
+  label: string;
+}) {
+  const s = useStyles();
+  const x = useSharedValue(on ? 1 : 0);
+
+  useEffect(() => {
+    x.value = withSpring(on ? 1 : 0, motion.press);
+  }, [on, x]);
+
+  const knob = useAnimatedStyle(() => ({ transform: [{ translateX: x.value * 22 }] }));
+  return (
+    <Press onPress={() => onChange(!on)} haptic="select" role="switch" selected={on} label={label} scale={0.95} hitSlop={8}>
+      <View style={[s.track, on && s.trackOn]}>
+        <Animated.View style={[s.knob, knob]} />
+      </View>
+    </Press>
+  );
+}
+
+// ------------------------------------------------------------------- content --
+
+export function Card({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  const s = useStyles();
+  return <View style={[s.card, style]}>{children}</View>;
+}
+
+/** One line of a list: picture, name and detail, something on the right. */
+export function Row({ lead, title, detail, detailTone = 'muted', right, onPress, last, testID }: {
+  lead?: React.ReactNode;
+  title: string;
+  detail?: string;
+  detailTone?: 'muted' | 'accent' | 'good' | 'warn' | 'bad';
+  right?: React.ReactNode;
+  onPress?: () => void;
+  /** Leaves out the line underneath. */
+  last?: boolean;
+  testID?: string;
+}) {
+  const s = useStyles();
+  const body = (
+    <View style={[s.row, !last && s.rowLine]}>
+      {lead}
+      <View style={s.fill}>
+        <Text kind="strong" numberOfLines={1}>{title}</Text>
+        {detail !== undefined && (
+          <Text kind="small" tone={detailTone} numberOfLines={2}>{detail}</Text>
+        )}
+      </View>
+      {right}
+    </View>
+  );
+  if (!onPress) return body;
+  return <Press onPress={onPress} scale={0.985} testID={testID}>{body}</Press>;
+}
+
+/** A person's first letter. The same friend always has the same colour. */
+export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
+  const { color } = useTheme();
+  const looks = [
+    [color.violet, '#0F0E14'], [color.panel, color.onPanel], [color.fill, color.onFill], [color.tint, color.accent],
+  ] as const;
+  const key = personKey(name);
+  const [fill, ink] = looks[[...key].reduce((n, c) => n + c.charCodeAt(0), 0) % looks.length];
+  return (
+    <View style={[styles.tile, { width: size, height: size, borderRadius: size / 2, backgroundColor: fill }]}>
+      <Text kind="strong" maxFontSizeMultiplier={1} style={{ color: ink, fontSize: size * 0.4, lineHeight: size * 0.5, fontWeight: '700' }}>
+        {[...key][0]?.toUpperCase() ?? ''}
+      </Text>
+    </View>
+  );
+}
+
+/** The category's icon on its own colour. */
+export function CategoryIcon({ category, icon, size = 44 }: { category: string; icon?: Icon; size?: number }) {
+  const { dark } = useTheme();
+  const c = categoryOf(category);
+  const hue = dark ? c.dark : c.light;
+  return (
+    <View style={[styles.tile, { width: size, height: size, borderRadius: size / 2, backgroundColor: `${hue}26` }]}>
+      <Ionicons name={icon ?? c.icon} size={size * 0.48} color={hue} />
+    </View>
+  );
+}
+
+/** A brand's logo, or a plain picture of the thing when there is no logo to show. */
+export function BrandIcon({ name, domain, category, size = 44 }: {
+  name: string;
+  domain?: string | null;
+  category: string;
+  size?: number;
+}) {
+  const { color } = useTheme();
+  // Remembers which domain failed, so a reused row tries again for a new one.
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!domain || failed === domain) return <CategoryIcon category={category} icon={serviceNamed(name)?.icon} size={size} />;
+  return (
+    <View style={[styles.tile, styles.brand, { width: size, height: size, borderRadius: size / 2, borderColor: color.line }]}>
+      <Image
+        source={`https://www.google.com/s2/favicons?domain=${domain}&sz=128`}
+        style={{ width: size * 0.54, height: size * 0.54 }}
+        contentFit="contain"
+        cachePolicy="memory-disk"
+        recyclingKey={domain}
+        onError={() => setFailed(domain)}
+      />
+    </View>
+  );
+}
+
+export function Empty({ icon, title, body, action, onAction }: {
   icon: Icon;
   title: string;
   body: string;
-  actionLabel?: string;
+  action?: string;
   onAction?: () => void;
-  tone?: 'brand' | 'teal' | 'neutral';
-  testID?: string;
 }) {
-  const fg =
-    tone === 'teal' ? theme.color.brandSecondary :
-    tone === 'neutral' ? theme.color.inkMuted :
-    theme.color.brandPrimary;
-  const bg =
-    tone === 'teal' ? theme.color.brandSecondaryTint :
-    tone === 'neutral' ? theme.color.surfaceSecondary :
-    theme.color.brandTint;
-
+  const s = useStyles();
+  const { color } = useTheme();
   return (
-    <View style={empty.wrap} testID={testID}>
-      <View style={[empty.icon, { backgroundColor: bg }]}>
-        <Ionicons name={icon} size={28} color={fg} />
-      </View>
-      <Text style={empty.title}>{title}</Text>
-      <Text style={empty.body}>{body}</Text>
-      {actionLabel !== undefined && onAction !== undefined && (
-        <Button
-          label={actionLabel}
-          onPress={onAction}
-          full={false}
-          size="md"
-          /*
-           * `alignSelf: 'center'`, and it has to be said here.
-           *
-           * The wrapper centres its children, and the icon, title and body all
-           * obey it. Button does not: `full={false}` sets alignSelf to
-           * 'flex-start', and alignSelf on a child overrides the parent's
-           * alignItems — so the one interactive thing on an otherwise centred
-           * empty state sat hard against the left edge, under text that did
-           * not. It read as a mistake because it was one.
-           *
-           * Set here rather than by changing Button's default, which is right
-           * everywhere else: a button in a left-aligned column should hug the
-           * left and not stretch to the width of its longest sibling.
-           */
-          style={{ marginTop: 6, alignSelf: 'center' }}
-        />
+    <View style={s.empty}>
+      <View style={s.emptyIcon}><Ionicons name={icon} size={30} color={color.accent} /></View>
+      <Text kind="heading" center>{title}</Text>
+      <Text tone="soft" center>{body}</Text>
+      {action && onAction && <Button label={action} onPress={onAction} style={s.emptyAction} />}
+    </View>
+  );
+}
+
+/** Something that went wrong, said where it matters, with a way to try again. */
+export function Notice({ text, tone = 'bad', action, onAction }: {
+  text: string;
+  tone?: 'bad' | 'warn' | 'good';
+  action?: string;
+  onAction?: () => void;
+}) {
+  const s = useStyles();
+  const { color } = useTheme();
+  const tint = { bad: color.badTint, warn: color.warnTint, good: color.goodTint }[tone];
+  const icon = ({ bad: 'alert-circle', warn: 'time', good: 'checkmark-circle' } as const)[tone];
+  return (
+    <Animated.View entering={FadeIn.duration(200)} style={[s.notice, { backgroundColor: tint }]} accessibilityLiveRegion="polite">
+      <Ionicons name={icon} size={20} color={color[tone]} />
+      <Text kind="label" tone={tone} style={s.fill}>{text}</Text>
+      {action && (
+        <Press onPress={onAction} hitSlop={12}>
+          <Text kind="label" tone={tone} style={s.underline}>{action}</Text>
+        </Press>
+      )}
+    </Animated.View>
+  );
+}
+
+// -------------------------------------------------------------------- input --
+
+export function Field({ label, ref, ...input }: Omit<TextInputProps, 'style'> & {
+  label: string;
+  ref?: React.Ref<TextInput>;
+}) {
+  const s = useStyles();
+  const { color, dark } = useTheme();
+  const [focused, setFocused] = useState(false);
+  return (
+    <View style={[s.field, focused && s.fieldOn]}>
+      <Text kind="small" tone="muted">{label}</Text>
+      <TextInput
+        ref={ref}
+        accessibilityLabel={label}
+        placeholderTextColor={color.muted}
+        keyboardAppearance={dark ? 'dark' : 'light'}
+        selectionColor={color.accent}
+        maxFontSizeMultiplier={MAX_FONT_SCALE}
+        {...input}
+        onFocus={(e) => {
+          setFocused(true);
+          input.onFocus?.(e);
+        }}
+        onBlur={(e) => {
+          setFocused(false);
+          input.onBlur?.(e);
+        }}
+        style={s.input}
+      />
+    </View>
+  );
+}
+
+export function Search({ value, onChange, placeholder, autoFocus }: {
+  value: string;
+  onChange: (next: string) => void;
+  placeholder: string;
+  autoFocus?: boolean;
+}) {
+  const s = useStyles();
+  const { color, dark } = useTheme();
+  return (
+    <View style={s.search}>
+      <Ionicons name="search" size={20} color={color.muted} />
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        accessibilityLabel={placeholder}
+        placeholderTextColor={color.muted}
+        keyboardAppearance={dark ? 'dark' : 'light'}
+        selectionColor={color.accent}
+        maxFontSizeMultiplier={MAX_FONT_SCALE}
+        autoCorrect={false}
+        autoFocus={autoFocus}
+        returnKeyType="search"
+        style={[s.input, s.fill]}
+      />
+      {value !== '' && (
+        <Press onPress={() => onChange('')} label="Clear search" hitSlop={12}>
+          <Ionicons name="close-circle" size={20} color={color.muted} />
+        </Press>
       )}
     </View>
   );
 }
 
-const empty = StyleSheet.create({
-  wrap: { alignItems: 'center', gap: 10, paddingHorizontal: 36, paddingVertical: 44 },
-  icon: { width: 64, height: 64, borderRadius: 24, alignItems: 'center', justifyContent: 'center' },
-  title: { ...theme.type.title3, color: theme.color.ink, marginTop: 4 },
-  body: { ...theme.type.body, color: theme.color.inkSoft, textAlign: 'center' },
-});
+// -------------------------------------------------------------------- sheet --
 
-/** A label above a figure. The unit of every stats row in the app. */
-export function Stat({
-  label, value, tone, style,
-}: {
-  label: string;
-  value: string;
-  tone?: 'brand' | 'teal';
-  style?: StyleProp<ViewStyle>;
+/** Pulled down this far, or flicked this fast, a sheet closes. */
+const PULL_TO_CLOSE = 110;
+const FLICK_TO_CLOSE = 900;
+
+/** Skips drawing while closed, so a sheet keeps its content on the way out. */
+const Held = React.memo(
+  function Held({ children }: { open: boolean; children: React.ReactNode }) {
+    return <>{children}</>;
+  },
+  (_, next) => !next.open,
+);
+
+/** A panel that slides up from the bottom. Pull it down or tap outside to close. */
+export function Sheet({ open, onClose, title, children }: {
+  open: boolean;
+  onClose: () => void;
+  title?: string;
+  children: React.ReactNode;
 }) {
-  const fg =
-    tone === 'brand' ? theme.color.brandPrimary :
-    tone === 'teal' ? theme.color.brandSecondary :
-    theme.color.ink;
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  /** Still true while the sheet slides away. */
+  const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
+
+  const height = useSharedValue(0);
+  const up = useSharedValue(0);
+  const pull = useSharedValue(0);
+
+  useEffect(() => {
+    if (!mounted) return;
+    if (open) {
+      // Opened again before it had finished closing.
+      if (height.value > 0) up.value = withSpring(1, motion.settle);
+      return;
+    }
+    up.value = withTiming(0, { duration: 230, easing: Easing.in(Easing.quad) }, (finished) => {
+      if (!finished) return;
+      height.value = 0;
+      pull.value = 0;
+      scheduleOnRN(setMounted, false);
+    });
+  }, [open, mounted, up, height, pull]);
+
+  const drag = Gesture.Pan()
+    .onChange((e) => {
+      pull.value = Math.max(0, pull.value + e.changeY);
+    })
+    .onEnd((e) => {
+      if (pull.value > PULL_TO_CLOSE || e.velocityY > FLICK_TO_CLOSE) scheduleOnRN(onClose);
+      else pull.value = withSpring(0, motion.settle);
+    });
+
+  const panel = useAnimatedStyle(() => ({
+    opacity: height.value === 0 ? 0 : 1,
+    transform: [{ translateY: (1 - up.value) * height.value + pull.value }],
+  }));
+  const shade = useAnimatedStyle(() => ({
+    opacity: up.value * (1 - pull.value / Math.max(1, height.value)),
+  }));
 
   return (
-    <View style={[stat.wrap, style]}>
-      {/* No adjustsFontSizeToFit: it re-measures the text on every layout pass
-          to find a size that fits, and three of these in a row made every
-          re-render of the screen do binary-search text measurement. */}
-      <Text style={[stat.value, { color: fg }]} numberOfLines={1}>
-        {value}
-      </Text>
-      <Text style={stat.label} numberOfLines={1}>{label}</Text>
-    </View>
+    <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+      <GestureHandlerRootView style={s.fill}>
+        <Animated.View style={[s.scrim, shade]}>
+          <Pressable style={s.fill} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button" />
+        </Animated.View>
+        <KeyboardAvoidingView behavior="padding" style={s.sheetWrap} pointerEvents="box-none">
+          <Animated.View
+            style={[s.sheet, panel]}
+            onLayout={(e) => {
+              // Its size is known only now, and the slide starts from there.
+              if (height.value === 0) up.value = withSpring(1, motion.settle);
+              height.value = e.nativeEvent.layout.height;
+            }}
+          >
+            <Held open={open}>
+              <GestureDetector gesture={drag}>
+                <View style={s.sheetTop}>
+                  <View style={s.handle} />
+                  {title && <Text kind="heading" center accessibilityRole="header">{title}</Text>}
+                </View>
+              </GestureDetector>
+              <ScrollView
+                bounces={false}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+                contentContainerStyle={[s.sheetBody, { paddingBottom: insets.bottom + 20 }]}
+              >
+                {children}
+              </ScrollView>
+            </Held>
+          </Animated.View>
+        </KeyboardAvoidingView>
+      </GestureHandlerRootView>
+    </Modal>
   );
 }
 
-const stat = StyleSheet.create({
-  wrap: {
-    flex: 1, backgroundColor: theme.color.raised, borderRadius: theme.radius.md,
-    paddingVertical: 14, paddingHorizontal: 14, ...theme.shadow.sm,
-  },
-  value: { fontSize: 21, fontWeight: '800', letterSpacing: -0.7 },
-  label: { ...theme.type.caption, color: theme.color.inkMuted, marginTop: 2 },
+const styles = StyleSheet.create({
+  tile: { alignItems: 'center', justifyContent: 'center' },
+  brand: { backgroundColor: '#FFFFFF', borderWidth: 1 },
 });
 
-export type { Icon };
+const useStyles = themed((t) => ({
+  fill: { flex: 1 },
+  shrink: { flexShrink: 1 },
+  underline: { textDecorationLine: 'underline' },
+
+  page: { flex: 1, backgroundColor: t.color.page },
+  pageBody: { paddingHorizontal: GUTTER, paddingTop: 8 },
+  footer: { paddingHorizontal: GUTTER, paddingTop: 12, backgroundColor: t.color.page },
+  header: {
+    flexDirection: 'row', alignItems: 'center', gap: 8,
+    paddingHorizontal: 12, paddingBottom: 8,
+  },
+  headerTitle: { flex: 1 },
+  headerRight: { minWidth: 48, alignItems: 'flex-end' },
+  tabTitle: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 },
+  // The icon, not its larger touch area, lines up with the margin.
+  tabAction: { marginRight: -13 },
+  section: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 28, marginBottom: 12 },
+
+  button: {
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
+    minHeight: 58, paddingHorizontal: 20, borderRadius: radius.pill,
+  },
+  iconButton: {
+    width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+  },
+  chip: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 16,
+    borderRadius: radius.pill, backgroundColor: t.color.card, maxWidth: 240,
+  },
+  chipOn: { backgroundColor: t.color.fill },
+
+  segments: {
+    flexDirection: 'row', padding: 4, borderRadius: radius.pill, backgroundColor: t.color.sunken,
+  },
+  segmentPill: {
+    position: 'absolute', left: 4, top: 4, bottom: 4, borderRadius: radius.pill,
+    backgroundColor: t.dark ? t.color.line : t.color.card,
+  },
+  segment: { flex: 1, minHeight: 42, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 },
+  track: { width: 54, height: 32, borderRadius: 16, padding: 3, backgroundColor: t.color.line },
+  trackOn: { backgroundColor: t.color.violet },
+  knob: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#FFFFFF' },
+
+  card: { backgroundColor: t.color.card, borderRadius: radius.lg, padding: 18 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 68, paddingVertical: 11 },
+  rowLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.color.line },
+
+  empty: { alignItems: 'center', gap: 10, paddingVertical: 36, paddingHorizontal: 16 },
+  emptyIcon: {
+    width: 72, height: 72, borderRadius: 36, marginBottom: 6, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: t.color.tint,
+  },
+  emptyAction: { marginTop: 12, alignSelf: 'stretch' },
+  notice: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, borderRadius: radius.md,
+  },
+
+  field: {
+    minHeight: 64, paddingHorizontal: 16, paddingTop: 9, paddingBottom: 7, justifyContent: 'center',
+    borderRadius: radius.md, backgroundColor: t.color.card,
+    borderWidth: 1.5, borderColor: t.color.card,
+  },
+  fieldOn: { borderColor: t.color.accent },
+  input: { fontFamily: FONT, fontSize: 17, fontWeight: '500', color: t.color.ink, padding: 0, minHeight: 26 },
+  search: {
+    flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 16,
+    borderRadius: radius.pill, backgroundColor: t.color.card,
+  },
+
+  sheetWrap: { flex: 1, justifyContent: 'flex-end' },
+  scrim: { ...StyleSheet.absoluteFillObject, backgroundColor: t.color.scrim },
+  sheet: {
+    maxHeight: '92%', backgroundColor: t.color.page,
+    borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl,
+  },
+  sheetTop: { gap: 14, paddingTop: 10, paddingBottom: 14, paddingHorizontal: GUTTER },
+  handle: { width: 44, height: 5, borderRadius: 3, alignSelf: 'center', backgroundColor: t.color.faint },
+  sheetBody: { paddingHorizontal: GUTTER, gap: 16 },
+}));

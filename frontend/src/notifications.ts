@@ -1,240 +1,212 @@
+/**
+ * Reminders, all scheduled on the phone itself, so they arrive with no signal
+ * and nobody else needs to know what someone pays for.
+ */
+
+import { isAfter, subDays } from 'date-fns';
 import * as Notifications from 'expo-notifications';
-import { Subscription } from './api';
+import type { Loan, Subscription } from './api';
 import { fmtMoney } from './currency';
 import { currentRenewal } from './cycles';
 import { parseISODate, todayISO } from './dates';
+import { openDebts, personKey } from './loans';
 import { TRIAL_WARNING_DAYS, trialDaysLeft } from './trials';
-import { subDays, isAfter } from 'date-fns';
 
-// Set up a foreground handler once.
 Notifications.setNotificationHandler({
   handleNotification: async () => ({
     shouldShowBanner: true,
     shouldShowList: true,
     shouldPlaySound: false,
-    shouldSetBadge: true,
-  } as any),
+    shouldSetBadge: false,
+  }),
 });
 
-const LOCAL_ID_PREFIX = 'suborg-';
+const PREFIX = 'suborg-';
 
-export type NotifPermissionState = 'granted' | 'denied' | 'blocked' | 'undetermined' | 'unsupported';
+/** An iPhone keeps 64 and silently drops the rest. */
+const MOST = 60;
 
-export async function getNotifPermission(): Promise<{ state: NotifPermissionState; canAskAgain: boolean }> {
+/** How long before money is due back to say so, and again on the day. */
+const LOAN_NOTICE_DAYS = [2, 0];
+const DAILY_NOTE_ID = 'daily-note';
+
+/** 9 in the evening, when the day's spending is done but not forgotten. */
+const DAILY_NOTE_HOUR = 21;
+
+export type NotifPermission = 'granted' | 'askable' | 'blocked';
+
+export async function getNotifPermission(): Promise<NotifPermission> {
   try {
-    const s = await Notifications.getPermissionsAsync();
-    const state: NotifPermissionState =
-      s.status === 'granted' ? 'granted'
-      : s.status === 'denied' ? (s.canAskAgain ? 'denied' : 'blocked')
-      : 'undetermined';
-    return { state, canAskAgain: s.canAskAgain };
+    const { status, canAskAgain } = await Notifications.getPermissionsAsync();
+    return status === 'granted' ? 'granted' : canAskAgain ? 'askable' : 'blocked';
   } catch {
-    return { state: 'unsupported', canAskAgain: false };
+    return 'blocked';
   }
 }
 
-export async function requestNotifPermission(): Promise<NotifPermissionState> {
+export async function requestNotifPermission(): Promise<NotifPermission> {
   try {
-    const r = await Notifications.requestPermissionsAsync();
-    if (r.status === 'granted') return 'granted';
-    if (!r.canAskAgain) return 'blocked';
-    return 'denied';
+    const { status, canAskAgain } = await Notifications.requestPermissionsAsync();
+    return status === 'granted' ? 'granted' : canAskAgain ? 'askable' : 'blocked';
   } catch {
-    return 'unsupported';
+    return 'blocked';
   }
 }
 
-/** 9 AM local — early enough to act on, late enough not to wake anyone. */
-function at9am(d: Date): Date {
-  const fire = new Date(d);
-  fire.setHours(9, 0, 0, 0);
-  return fire;
+// -------------------------------------------------------------- daily note --
+
+export async function hasDailyNote(): Promise<boolean> {
+  const all = await Notifications.getAllScheduledNotificationsAsync().catch(() => []);
+  return all.some((n) => n.identifier === DAILY_NOTE_ID);
 }
+
+export async function setDailyNote(on: boolean): Promise<void> {
+  if (!on) return Notifications.cancelScheduledNotificationAsync(DAILY_NOTE_ID);
+  await Notifications.scheduleNotificationAsync({
+    identifier: DAILY_NOTE_ID,
+    content: {
+      title: 'Spent anything today?',
+      body: 'Add it now while you remember. It takes a few seconds.',
+      data: { url: '/add' },
+    },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DAILY, hour: DAILY_NOTE_HOUR, minute: 0 },
+  });
+}
+
+// ---------------------------------------------------- charges and lending --
+
+type Reminder = { id: string; title: string; body: string; at: Date; url: string };
+
+/** 9 in the morning: early enough to act on, late enough not to wake anyone. */
+function at9am(day: Date): Date {
+  const at = new Date(day);
+  at.setHours(9, 0, 0, 0);
+  return at;
+}
+
+const inDays = (n: number): string => (n === 0 ? 'today' : n === 1 ? 'tomorrow' : `in ${n} days`);
 
 /**
- * Schedule (or re-schedule) local reminders for a user's active subs.
+ * One for each payment about to go out.
  *
- * Two kinds:
- *
- * *Renewal* — one notification, `reminder_days_before` days ahead of the charge.
- *
- * *Trial ending* — up to three, at 7 / 2 / 0 days before the trial converts,
- * because a single reminder is exactly what people miss and being charged for a
- * trial you meant to cancel is the most annoying way this app can fail you.
- *
- * Everything is cleared and rebuilt on each call, so identifiers must be unique
- * per notification, not per subscription — hence the day suffix on trial ones.
- *
- * Silently no-ops when permission is not granted.
- *
- * Expensive, and deliberately guarded. Each notification is a separate awaited
- * call across the native bridge, so a dozen subscriptions is upwards of twenty
- * round trips — enough to visibly stall the dashboard if it runs while the
- * screen is still painting. `signatureOf` below is what stops it running when
- * nothing that affects a reminder has actually changed, which is the common
- * case: every pull-to-refresh hands back a new array of identical rows.
+ * A trial gets several warnings, because one is easy to miss and being charged
+ * for something you meant to cancel is the worst way this app can fail. Dates
+ * are rolled forward first: a stored date from a month ago would otherwise
+ * schedule nothing, for exactly the people who do not open the app.
  */
-/**
- * Where each subscription's renewal has actually got to.
- *
- * `next_renewal` is where the renewal was last *written*, and it only moves when
- * somebody taps Keep or the scan reconciles it. For anyone who does not open the
- * app every cycle it drifts into the past — and a date in the past sits before
- * every reminder window, so the scheduling loop below skipped it and no
- * notification was ever created.
- *
- * That failure was invisible from inside the app. The dashboard rolls the date
- * forward for display, so the reminder list looked right; only the notification,
- * the part that actually reaches the user, was missing. And it failed hardest
- * for exactly the people the feature exists for: the ones not opening the app.
- *
- * The same rolled date has to feed the signature, or the cache defeats the fix.
- * Keying on the stored date means a subscription whose reminder has already
- * fired produces an unchanged signature forever, so the next cycle is never
- * scheduled — one reminder, ever, and then silence.
- */
-function withCurrentRenewal(subs: Subscription[]): { sub: Subscription; renewal: string }[] {
-  const today = todayISO();
-  return subs
-    .filter((s) => s.status === 'active')
-    .map((s) => ({
-      sub: s,
-      renewal: currentRenewal(s.next_renewal, s.billing_cycle, today, s.anchor_day),
-    }));
-}
+function chargeReminders(subs: readonly Subscription[], today: string, now: Date): Reminder[] {
+  const out: Reminder[] = [];
+  const url = '/home';
 
-function signatureOf(rolled: { sub: Subscription; renewal: string }[]): string {
-  return rolled
-    .map(({ sub: s, renewal }) =>
-      // Only the fields a scheduled reminder is built from. A change to notes or
-      // brand colour must not cost twenty bridge calls.
-      [s.id, renewal, s.reminder_days_before ?? 3, s.is_trial ? 1 : 0, s.trial_ends ?? '',
-        s.amount, s.currency, s.name].join('~'),
-    )
-    .sort()
-    .join('|');
-}
+  for (const s of subs) {
+    if (s.status !== 'active') continue;
+    const cost = fmtMoney(s.amount, s.currency);
 
-let lastSignature: string | null = null;
-
-/** Forces the next call to run even if nothing changed. */
-export function invalidateReminderCache(): void {
-  lastSignature = null;
-}
-
-/**
- * Serialises reschedules, because this function is destructive before it is
- * constructive.
- *
- * It cancels every reminder it owns and then rebuilds them, so two runs
- * overlapping is not two harmless duplicates — the second cancels what the
- * first has just scheduled, and whichever finishes last wins. If that is the
- * older one, the user's reminders are built from a subscription list that has
- * already been replaced.
- *
- * `lastSignature` does not prevent it: it is deliberately set only after a
- * clean pass, so a run that is still in flight has not recorded anything for
- * the next one to match against.
- *
- * The dashboard makes this reachable. Its effect defers the work through
- * InteractionManager and re-runs whenever `subs` changes, so a pull-to-refresh
- * landing during that window starts a second run over the first.
- *
- * Chained rather than dropped, so the newest list is always the one that ends
- * up scheduled.
- */
-let inFlight: Promise<unknown> = Promise.resolve();
-
-export async function rescheduleReminders(subs: Subscription[]): Promise<number> {
-  const run = inFlight.then(
-    () => scheduleNow(subs),
-    () => scheduleNow(subs),
-  );
-  // Swallowed on this handle only: the caller still receives the real promise,
-  // but a rejection here must not poison every later reschedule in the chain.
-  inFlight = run.catch(() => 0);
-  return run;
-}
-
-async function scheduleNow(subs: Subscription[]): Promise<number> {
-  const { state } = await getNotifPermission();
-  if (state !== 'granted') return 0;
-
-  const rolled = withCurrentRenewal(subs);
-  const signature = signatureOf(rolled);
-  if (signature === lastSignature) return 0;
-
-  try {
-    const existing = await Notifications.getAllScheduledNotificationsAsync();
-    await Promise.all(
-      existing
-        .filter((n) => (n.identifier || '').startsWith(LOCAL_ID_PREFIX))
-        .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
-    );
-
-    const now = new Date();
-    let scheduled = 0;
-
-    for (const { sub: s, renewal } of rolled) {
-      const money = fmtMoney(s.amount, s.currency);
-
-      // --- trial conversion ------------------------------------------------
-      const left = trialDaysLeft(s, now);
-      const ends = parseISODate(s.trial_ends);
-      if (left !== null && left >= 0 && ends) {
-        for (const daysAhead of TRIAL_WARNING_DAYS) {
-          const fireDate = at9am(subDays(ends, daysAhead));
-          if (!isAfter(fireDate, now)) continue;
-
-          await Notifications.scheduleNotificationAsync({
-            identifier: `${LOCAL_ID_PREFIX}trial-${s.id}-${daysAhead}`,
-            content: {
-              title:
-                daysAhead === 0
-                  ? `${s.name} trial ends today`
-                  : `${s.name} trial ends in ${daysAhead} day${daysAhead === 1 ? '' : 's'}`,
-              body: `You'll start paying ${money} unless you cancel.`,
-              data: { subId: s.id, kind: 'trial-ending' },
-            },
-            trigger: {
-              type: Notifications.SchedulableTriggerInputTypes.DATE,
-              date: fireDate,
-            } as any,
-          });
-          scheduled += 1;
-        }
-
-        // No renewal reminder on top — the trial warnings cover this period,
-        // and two notifications about the same money is nagging.
-        continue;
+    const left = trialDaysLeft(s, now);
+    const ends = parseISODate(s.trial_ends);
+    if (left !== null && left >= 0 && ends) {
+      for (const days of TRIAL_WARNING_DAYS) {
+        out.push({
+          id: `${PREFIX}trial-${s.id}-${days}`,
+          url,
+          title: `${s.name} trial ends ${inDays(days)}`,
+          body: `You start paying ${cost} unless you cancel.`,
+          at: at9am(subDays(ends, days)),
+        });
       }
-
-      // --- ordinary renewal ------------------------------------------------
-      // The rolled date, not the stored one. See withCurrentRenewal.
-      const renew = parseISODate(renewal);
-      if (!renew) continue;
-      const daysBefore = s.reminder_days_before ?? 3;
-      const fireDate = at9am(subDays(renew, daysBefore));
-      if (!isAfter(fireDate, now)) continue;
-
-      await Notifications.scheduleNotificationAsync({
-        identifier: `${LOCAL_ID_PREFIX}${s.id}`,
-        content: {
-          title: `${s.name} charges in ${daysBefore} day${daysBefore === 1 ? '' : 's'}`,
-          body: `You're about to be charged ${money}. Keep or cancel?`,
-          data: { subId: s.id, kind: 'renewal-reminder' },
-        },
-        trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: fireDate } as any,
-      });
-      scheduled += 1;
+      continue;
     }
 
-    // Only after a clean pass. Recording it earlier would mean a failure
-    // half-way through is never retried, leaving reminders silently missing.
-    lastSignature = signature;
-    return scheduled;
-  } catch {
-    lastSignature = null;
-    return 0;
+    const renews = parseISODate(currentRenewal(s.next_renewal, s.billing_cycle, today, s.anchor_day));
+    if (!renews) continue;
+    const days = s.reminder_days_before ?? 3;
+    out.push({
+      id: `${PREFIX}${s.id}`,
+      url,
+      title: `${s.name} takes ${cost} ${inDays(days)}`,
+      body: 'Keep it, or cancel before it goes out?',
+      at: at9am(subDays(renews, days)),
+    });
   }
+
+  return out;
+}
+
+/** Money due back, one for each person, in the currency it was given in. */
+function loanReminders(loans: readonly Loan[], today: string): Reminder[] {
+  return (['lent', 'borrowed'] as const).flatMap((direction) =>
+    [...new Set(loans.map((l) => l.currency))].flatMap((unit) =>
+      openDebts(loans.filter((l) => l.currency === unit), direction, today, (n) => n).flatMap((debt) => {
+        const due = parseISODate(debt.due);
+        if (!due) return [];
+        return LOAN_NOTICE_DAYS.map((days) => ({
+          id: `${PREFIX}loan-${direction}-${unit}-${debt.key}-${days}`,
+          title: direction === 'lent'
+            ? `${debt.name} gives back ${fmtMoney(debt.amount, unit)} ${inDays(days)}`
+            : `Give ${debt.name} ${fmtMoney(debt.amount, unit)} back ${inDays(days)}`,
+          body: direction === 'lent' ? 'Tap to send a reminder, or mark it as paid.' : 'Tap to mark it as paid.',
+          at: at9am(subDays(due, days)),
+          url: `/person/${encodeURIComponent(personKey(debt.name))}`,
+        }));
+      })));
+}
+
+/** The soonest ones the phone has room for. */
+function remindersFor({ subs, loans }: Reminded, now: Date): Reminder[] {
+  const today = todayISO();
+  return [...chargeReminders(subs, today, now), ...loanReminders(loans, today)]
+    .filter((r) => isAfter(r.at, now))
+    .sort((a, b) => a.at.getTime() - b.at.getTime())
+    .slice(0, MOST);
+}
+
+/** What there is to be reminded about. */
+export type Reminded = { subs: readonly Subscription[]; loans: readonly Loan[] };
+
+/** What was scheduled last, so an unchanged list costs nothing. */
+let scheduled: string | null = null;
+let running: Promise<void> = Promise.resolve();
+
+/**
+ * Replaces the reminders with ones that match these lists.
+ *
+ * Runs one at a time. Each run clears before it adds, so two at once could
+ * leave the older list's reminders in place.
+ */
+export function rescheduleReminders(about: Reminded): Promise<void> {
+  running = running.then(() => replaceAll(about)).catch(() => {
+    scheduled = null;
+  });
+  return running;
+}
+
+async function replaceAll(about: Reminded): Promise<void> {
+  if ((await getNotifPermission()) !== 'granted') return;
+
+  const wanted = remindersFor(about, new Date());
+  const signature = JSON.stringify(wanted);
+  if (signature === scheduled) return;
+
+  const existing = await Notifications.getAllScheduledNotificationsAsync();
+  await Promise.all(
+    existing
+      .filter((n) => n.identifier.startsWith(PREFIX))
+      .map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)),
+  );
+  for (const { id, title, body, at, url } of wanted) {
+    await Notifications.scheduleNotificationAsync({
+      identifier: id,
+      content: { title, body, data: { url } },
+      trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at },
+    });
+  }
+  // Last, so a run that failed halfway is tried again.
+  scheduled = signature;
+}
+
+/** On sign-out: the next person must not hear about someone else's payments. */
+export async function clearReminders(): Promise<void> {
+  await running;
+  scheduled = null;
+  await Notifications.cancelAllScheduledNotificationsAsync().catch(() => {});
 }

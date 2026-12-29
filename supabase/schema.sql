@@ -4,10 +4,9 @@
 -- Run in: Supabase Dashboard -> SQL Editor -> New query -> paste -> Run.
 -- Safe to run more than once.
 --
--- Replaces the deleted FastAPI + MongoDB backend. The important difference is
--- Row Level Security: the old server filtered by user_id by hand in every
--- query, so one forgotten filter would have leaked another user's data. Here
--- Postgres enforces ownership, so that class of bug cannot happen.
+-- Row Level Security is on for every table, so Postgres itself decides whose
+-- rows a request may see. A query in the app that forgets to filter by user
+-- cannot leak anyone's data.
 -- ============================================================================
 
 
@@ -60,18 +59,9 @@ create policy "profiles: update own"
 -- columns. Name and currency are genuinely the user's to change; is_pro, id and
 -- created_at are not.
 --
--- What this costs: the mirror in purchases.tsx that copies a store purchase back
--- onto the profile now fails. That is already handled — the write is wrapped in
--- .catch() and commented "purely an optimisation … a failure here costs nothing
--- the next launch will not fix", because Play and Apple hold the durable
--- receipt. Paying users keep Pro through the store; what they lose is being Pro
--- on a fresh install a second or two before the store answers.
+-- The only thing that may grant Pro is the verify-purchase function, which asks
+-- the store about the receipt and writes with the service role.
 --
--- What this is NOT: server-side verification. Nothing here checks a receipt.
--- The honest fix is an edge function that validates the Play/App Store token and
--- writes is_pro with the service role, and until that exists is_pro can only be
--- granted by hand in the dashboard. That is the right trade while nothing is on
--- sale yet, and it must be revisited before monetisation goes live.
 -- One trap this sets for later: a column added to profiles after this runs is
 -- NOT writable by the client until it is named below. That fails closed, which
 -- is the right direction, but it fails *quietly* — the update returns success
@@ -138,10 +128,8 @@ update public.subscriptions
 -- How the money actually leaves: card, UPI, net banking, wallet, or one of the
 -- app stores.
 --
--- Packed as `kind|brand|last4|autopay` rather than jsonb, so the column can be
--- read and filtered by anything without a migration to a structured type, and
--- so a row written by an older client still parses. See
--- src/gmail/payment-method.ts.
+-- The name of the method, as its owner wrote it. Rows from before version 2.0
+-- hold `kind|brand|last4|autopay` instead; src/payment-methods.ts reads both.
 --
 -- The store cases matter most. A subscription bought through the App Store or
 -- Play cannot be cancelled on the merchant's website at all, and sending
@@ -152,7 +140,7 @@ update public.subscriptions
 alter table public.subscriptions
   add column if not exists payment_method text;
 
--- The app's hottest read is "my subs, soonest renewal first" (dashboard,
+-- The app's hottest read is "my subs, soonest renewal first" (lists,
 -- calendar, reminders all sort by it), so index the pair.
 create index if not exists subscriptions_user_renewal_idx
   on public.subscriptions (user_id, next_renewal);
@@ -193,8 +181,8 @@ create policy "subs: delete own"
 -- that is ₹1,800 a year" instead of silently showing the new figure.
 --
 -- Written by a trigger rather than by the app: the amount is edited from the
--- form, from the Gmail scan's reconcile step, and potentially from anywhere
--- else later. A trigger cannot be forgotten by a caller.
+-- form, and potentially from anywhere else later. A trigger cannot be
+-- forgotten by a caller.
 
 create table if not exists public.price_changes (
   id              uuid          primary key default gen_random_uuid(),
@@ -442,16 +430,6 @@ revoke insert, update, delete on public.entitlements from anon, authenticated;
 -- ---------------------------------------------------------------- expenses --
 -- One-off spending, alongside the recurring kind.
 --
--- The app has always thrown this data away on purpose. `IGNORED_DOMAINS` drops
--- every bank and card issuer at the Gmail query, and `isBankingNoise()` drops
--- whatever slips past, because a card statement and a subscription charge look
--- identical on the signals a subscription scanner reads — both arrive monthly,
--- both state an amount, both say "payment received".
---
--- That filtering stays exactly as it is. This table is the other side of it:
--- the same mail, read for what it actually is. A debit alert is a poor
--- subscription and an excellent expense.
---
 -- Why a separate table rather than a `kind` column on subscriptions:
 -- a subscription is a *standing* fact with a next renewal, a cycle and a
 -- status, and every query in the app assumes those exist. An expense is a
@@ -468,18 +446,12 @@ create table if not exists public.expenses (
   spent_on        date          not null,
   category        text          not null default 'Other',
 
-  -- "HDFC Visa ·4417", "Google Pay", "Paytm Wallet". Free text on purpose:
-  -- src/gmail/payment-method.ts already builds these labels for subscriptions
-  -- and there is no reason for the two to disagree about how a card is named.
+  -- The name of the payment method, as its owner wrote it.
   payment_method  text,
 
+  -- 'gmail' and message_id are only on rows that versions before 2.0 imported.
   source          text          not null default 'manual'
                     check (source in ('manual', 'gmail')),
-
-  -- The Gmail message this came from. The unique index below is what stops a
-  -- second scan importing the same debit twice: message ids are stable, and a
-  -- bank sends one mail per transaction, so the id *is* the transaction key.
-  -- Null for manual entries, and the index ignores nulls.
   message_id      text,
 
   -- Set when an expense is recognisably a charge for something already tracked
@@ -496,7 +468,7 @@ create table if not exists public.expenses (
 create index if not exists expenses_user_date_idx
   on public.expenses (user_id, spent_on desc);
 
--- Dedupe. Partial, so the thousands of manual rows with a null message_id do
+-- Stops one imported payment being saved twice. Partial, so the thousands of manual rows with a null message_id do
 -- not collide with each other — a plain unique index treats nulls as distinct
 -- in Postgres, but being explicit costs nothing and says what is meant.
 create unique index if not exists expenses_user_message_idx
@@ -574,7 +546,7 @@ create table if not exists public.budgets (
 
   -- Whether subscriptions count toward this cap as well as one-off spending.
   -- Off by default: most people think of a budget as discretionary spending,
-  -- and a ₹5,000 food budget should not be eaten by Netflix. The dashboard
+  -- and a ₹5,000 food budget should not be eaten by Netflix. The app
   -- shows committed subscription cost separately either way.
   includes_subscriptions boolean not null default false,
 
@@ -615,3 +587,189 @@ grant insert (user_id, category, amount, currency, includes_subscriptions)
   on public.budgets to authenticated;
 grant update (category, amount, currency, includes_subscriptions, updated_at)
   on public.budgets to authenticated;
+
+
+-- -------------------------------------------- when a subscription stopped --
+--
+-- Months already paid for have to stay in the reports after something is
+-- cancelled, which needs the day it stopped. A trigger rather than the app, so
+-- a cancellation made from an older version is recorded as well.
+
+alter table public.subscriptions add column if not exists ended_on date;
+
+create or replace function public.track_subscription_end()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if new.status = 'active' then
+    new.ended_on := null;
+  elsif old.status = 'active' then
+    new.ended_on := (now() at time zone 'Asia/Kolkata')::date;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists subscriptions_track_end on public.subscriptions;
+create trigger subscriptions_track_end
+  before update of status on public.subscriptions
+  for each row
+  execute function public.track_subscription_end();
+
+-- ------------------------------------------------------- how someone pays --
+--
+-- Names only: "Cash", "GPay", "HDFC card". Never a card or account number.
+-- Payments copy the name instead of pointing here, so deleting a method leaves
+-- past spending untouched.
+--
+-- `balance` is how much the owner says is in it, and `balance_at` is when they
+-- said so. The app works out today's amount from what happened since. The time
+-- comes from the server because it is compared with other rows' created_at.
+
+create table if not exists public.payment_methods (
+  id         uuid          primary key default gen_random_uuid(),
+  user_id    uuid          not null references auth.users(id) on delete cascade,
+  label      text          not null check (char_length(label) between 1 and 40),
+  kind       text          not null check (kind in ('cash', 'upi', 'card', 'bank', 'wallet')),
+  balance    numeric(12,2),
+  balance_at timestamptz,
+  created_at timestamptz   not null default now(),
+  unique (user_id, label)
+);
+
+create or replace function public.stamp_balance()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.balance_at := case when new.balance is null then null else now() end;
+  return new;
+end;
+$$;
+
+drop trigger if exists payment_methods_stamp_balance on public.payment_methods;
+create trigger payment_methods_stamp_balance
+  before update of balance on public.payment_methods
+  for each row
+  execute function public.stamp_balance();
+
+alter table public.payment_methods enable row level security;
+
+drop policy if exists "payment_methods: read own"   on public.payment_methods;
+drop policy if exists "payment_methods: insert own" on public.payment_methods;
+drop policy if exists "payment_methods: update own" on public.payment_methods;
+drop policy if exists "payment_methods: delete own" on public.payment_methods;
+
+create policy "payment_methods: read own"
+  on public.payment_methods for select using (auth.uid() = user_id);
+create policy "payment_methods: insert own"
+  on public.payment_methods for insert with check (auth.uid() = user_id);
+create policy "payment_methods: update own"
+  on public.payment_methods for update using (auth.uid() = user_id) with check (auth.uid() = user_id);
+create policy "payment_methods: delete own"
+  on public.payment_methods for delete using (auth.uid() = user_id);
+
+revoke all on public.payment_methods from anon, authenticated;
+grant select, delete on public.payment_methods to authenticated;
+grant insert (user_id, label, kind) on public.payment_methods to authenticated;
+grant update (balance) on public.payment_methods to authenticated;
+
+-- ---------------------------------------------------------- work expenses --
+--
+-- Marks a payment to claim back or to count against tax.
+
+alter table public.expenses      add column if not exists for_work boolean not null default false;
+alter table public.subscriptions add column if not exists for_work boolean not null default false;
+
+grant insert (for_work), update (for_work) on public.expenses to authenticated;
+
+-- ------------------------------------------------- budgets can be changed --
+--
+-- Saving over an existing budget sets every column sent, user_id included, and
+-- the update grant left that one out, so the save was refused. The "update own"
+-- policy still stops a row being handed to anyone else.
+
+grant update (user_id) on public.budgets to authenticated;
+
+-- ------------------------------------------------ money lent and borrowed --
+--
+-- `lent` is money the owner gave someone, `borrowed` is money they took. What
+-- is still owed is the amount minus its repayments, never a stored total, so
+-- the two cannot disagree.
+
+create table if not exists public.loans (
+  id             uuid          primary key default gen_random_uuid(),
+  user_id        uuid          not null references auth.users(id) on delete cascade,
+  person         text          not null check (char_length(person) between 1 and 60),
+  direction      text          not null check (direction in ('lent', 'borrowed')),
+  amount         numeric(12,2) not null check (amount > 0),
+  currency       text          not null default 'INR',
+  given_on       date          not null,
+  due_on         date,
+  payment_method text,
+  created_at     timestamptz   not null default now(),
+  unique (id, user_id)
+);
+
+create table if not exists public.loan_payments (
+  id             uuid          primary key default gen_random_uuid(),
+  user_id        uuid          not null references auth.users(id) on delete cascade,
+  loan_id        uuid          not null,
+  amount         numeric(12,2) not null check (amount > 0),
+  paid_on        date          not null,
+  payment_method text,
+  created_at     timestamptz   not null default now(),
+  -- Both columns, so a repayment can only ever sit under its owner's own loan.
+  foreign key (loan_id, user_id) references public.loans (id, user_id) on delete cascade
+);
+
+create index if not exists loans_user_idx on public.loans (user_id);
+create index if not exists loan_payments_loan_idx on public.loan_payments (loan_id, user_id);
+create index if not exists loan_payments_user_idx on public.loan_payments (user_id);
+
+-- -------------------------------------------------------- money coming in --
+--
+-- One row for a salary, not one for each month: later payments are worked out
+-- from the first day and how often it repeats.
+
+create table if not exists public.incomes (
+  id             uuid          primary key default gen_random_uuid(),
+  user_id        uuid          not null references auth.users(id) on delete cascade,
+  name           text          not null check (char_length(name) between 1 and 80),
+  amount         numeric(12,2) not null check (amount > 0),
+  currency       text          not null default 'INR',
+  starts_on      date          not null,
+  repeats        text          not null default 'once'
+                               check (repeats in ('once', 'weekly', 'monthly', 'yearly')),
+  /* The first day it no longer comes. */
+  ended_on       date,
+  payment_method text,
+  created_at     timestamptz   not null default now()
+);
+
+create index if not exists incomes_user_idx on public.incomes (user_id);
+
+-- The same four rules for all three: people see and change their own rows only.
+do $$
+declare
+  t text;
+begin
+  foreach t in array array['loans', 'loan_payments', 'incomes'] loop
+    execute format('alter table public.%I enable row level security', t);
+    execute format('drop policy if exists "%s: own rows" on public.%I', t, t);
+    execute format(
+      'create policy "%s: own rows" on public.%I for all to authenticated
+         using (auth.uid() = user_id) with check (auth.uid() = user_id)', t, t);
+    execute format('revoke all on public.%I from anon, authenticated', t);
+    execute format('grant select, insert, delete on public.%I to authenticated', t);
+  end loop;
+end;
+$$;
+
+grant update (person, direction, amount, currency, given_on, due_on, payment_method)
+  on public.loans to authenticated;
+grant update (name, amount, currency, starts_on, repeats, ended_on, payment_method)
+  on public.incomes to authenticated;

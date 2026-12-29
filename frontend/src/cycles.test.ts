@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  advanceRenewal, anchorDayOf, currentRenewal, CYCLE_DAYS, monthlyCostOf,
+  advanceRenewal, anchorDayOf, currentRenewal, monthlyCostOf,
   monthlyEquivalent, retreatRenewal,
 } from './cycles';
 
@@ -21,8 +21,8 @@ describe('monthlyEquivalent', () => {
   });
 
   it('treats an unknown cycle as monthly rather than throwing', () => {
-    // Rows written before the cycle set was fixed, or anything unexpected from
-    // the Gmail scan, must not blow up a dashboard total.
+    // Rows written before the cycle set was fixed, or anything else
+    // unexpected, must not blow up a total.
     expect(monthlyEquivalent(500, 'quarterly')).toBe(500);
     expect(monthlyEquivalent(500, '')).toBe(500);
   });
@@ -30,12 +30,6 @@ describe('monthlyEquivalent', () => {
   it('handles zero and keeps sign', () => {
     expect(monthlyEquivalent(0, 'yearly')).toBe(0);
     expect(monthlyEquivalent(-120, 'yearly')).toBe(-10);
-  });
-});
-
-describe('CYCLE_DAYS', () => {
-  it('covers every cycle the schema allows', () => {
-    expect(Object.keys(CYCLE_DAYS).sort()).toEqual(['monthly', 'weekly', 'yearly']);
   });
 });
 

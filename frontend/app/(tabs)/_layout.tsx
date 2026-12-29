@@ -1,281 +1,168 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Redirect, Tabs } from 'expo-router';
-import { View, StyleSheet, Pressable, Text, Keyboard } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
+import * as Notifications from 'expo-notifications';
+import { LinearGradient } from 'expo-linear-gradient';
+import { Tabs, useRouter, type Href } from 'expo-router';
+import React, { useCallback, useEffect, useState } from 'react';
+import { BackHandler, InteractionManager, StyleSheet, View } from 'react-native';
 import Animated, {
-  Extrapolation, interpolate, useAnimatedStyle, useSharedValue, withSpring,
+  interpolateColor, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming,
 } from 'react-native-reanimated';
-import { theme } from '@/src/theme';
-import { useAuth } from '@/src/auth-context';
-import { tapFeedback } from '@/src/motion';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { AddMenu } from '@/src/add-menu';
+import { useLedger } from '@/src/ledger';
+import { Press } from '@/src/motion';
+import { rescheduleReminders } from '@/src/notifications';
+import { FONT } from '@/src/text';
+import { motion, NAV, themed, useTheme } from '@/src/theme';
 
-/**
- * Three tabs, deliberately.
- *
- * Calendar and Profile moved out to pushed screens rather than being deleted —
- * the calendar is reached from "See all" on Home, the profile from the avatar in
- * its header, which is where people were already tapping for it. Five tabs made
- * the paid feature one of five equals; three make it a third of the app.
- *
- * The bar floats over the content rather than sitting under it, and one pill
- * travels between positions rather than three pills fading in place — the motion
- * is what tells you where you came from.
- */
-type TabMeta = {
-  active: keyof typeof Ionicons.glyphMap;
-  inactive: keyof typeof Ionicons.glyphMap;
-  label: string;
-};
+const TABS = [
+  { name: 'home', label: 'Home', icon: 'home' },
+  { name: 'people', label: 'People', icon: 'people' },
+  { name: 'subscriptions', label: 'Subs', icon: 'sync' },
+  { name: 'reports', label: 'Reports', icon: 'stats-chart' },
+] as const;
 
-const ICONS: Record<string, TabMeta> = {
-  dashboard: { active: 'home', inactive: 'home-outline', label: 'Home' },
-  subscriptions: { active: 'albums', inactive: 'albums-outline', label: 'Subs' },
-  insights: { active: 'pricetag', inactive: 'pricetag-outline', label: 'Savings' },
-};
-
-/** Height of the travelling pill, and of the icon row it sits behind. */
-const PILL_H = 34;
-/** Gap between the pill and the edge of its slot. */
-const PILL_INSET = 4;
-
-/** Vertical padding inside the floating card, above and below the icon row. */
-const CARD_PAD_V = 9;
-/** The label under each icon: 10pt type, 3pt above it, rounded up for line height. */
-const LABEL_H = 16;
-/** Gap between the bottom of the card and the bottom of the screen. */
-const WRAP_BOTTOM = 6;
-
-/**
- * How much of the bottom of the screen the floating bar covers.
- *
- * Every tab screen has to keep its last row clear of this, and each one used to
- * carry its own hand-picked number — 108 on Home, 110 on the other two, none of
- * them derived from the bar itself. They happened to be large enough, but only
- * by accident: change the pill height or the label size and all three are wrong
- * with nothing to say so.
- *
- * The inset is folded in here rather than added by the caller, because the bar's
- * own padding is `max(insets.bottom, 10)` — a screen adding a raw `insets.bottom`
- * on top is not measuring the same thing the bar is.
- */
-export function useTabBarSpace(): number {
-  const insets = useSafeAreaInsets();
-  const card = CARD_PAD_V * 2 + PILL_H + LABEL_H;
-  return WRAP_BOTTOM + Math.max(insets.bottom, 10) + card;
-}
-
-function TabItem({
-  routeName, focused, onPress, badgeCount,
-}: {
-  routeName: string;
-  focused: boolean;
-  onPress: () => void;
-  badgeCount?: number;
-}) {
-  const meta = ICONS[routeName] ?? {
-    active: 'ellipse' as const, inactive: 'ellipse-outline' as const, label: routeName,
-  };
-
-  const on = useSharedValue(focused ? 1 : 0);
-
-  useEffect(() => {
-    on.value = withSpring(focused ? 1 : 0, theme.motion.enter);
-  }, [focused, on]);
-
-  // A small lift on selection. Enough to read as "this one", not enough to
-  // shift the row's baseline.
-  const lift = useAnimatedStyle(() => ({
-    transform: [{ translateY: interpolate(on.value, [0, 1], [0, -1], Extrapolation.CLAMP) }],
-  }));
-
-  /*
-   * Two icons cross-fading, rather than one icon changing colour.
-   *
-   * The pill now travels, so for the length of that journey the selected icon
-   * is somewhere other than on top of the pill. Switching the colour on
-   * `focused` would put a white icon on white card for those 200ms and a dark
-   * icon on the near-black pill — both invisible. Fading between the two on the
-   * same spring as the pill means the colour arrives exactly when the pill does.
-   */
-  const outgoing = useAnimatedStyle(() => ({ opacity: 1 - on.value }));
-  const incoming = useAnimatedStyle(() => ({ opacity: on.value }));
-
-  const count = badgeCount ?? 0;
-  const label = count > 0
-    ? `${meta.label}, ${count} ${count === 1 ? 'renewal' : 'renewals'} due`
-    : meta.label;
-
+export default function TabsLayout() {
+  useReminders();
   return (
-    <Pressable
-      onPress={() => {
-        if (!focused) tapFeedback('selection');
-        onPress();
-      }}
-      testID={`tab-${routeName}`}
-      style={s.item}
-      hitSlop={8}
-      accessibilityRole="tab"
-      accessibilityState={{ selected: focused }}
-      accessibilityLabel={label}
-    >
-      <View style={s.itemInner}>
-        <Animated.View style={[s.iconRow, lift]}>
-          <Animated.View style={outgoing}>
-            <Ionicons name={meta.inactive} size={20} color={theme.color.inkSoft} />
-          </Animated.View>
-          <Animated.View style={[StyleSheet.absoluteFill, s.iconOverlay, incoming]}>
-            <Ionicons name={meta.active} size={20} color="#FFFFFF" />
-          </Animated.View>
-
-          {count > 0 && (
-            <View style={s.badge} testID={`tab-badge-${routeName}`}>
-              <Text style={s.badgeText}>{count > 9 ? '9+' : count}</Text>
-            </View>
-          )}
-        </Animated.View>
-        <Text style={[s.label, focused && s.labelActive]} numberOfLines={1}>
-          {meta.label}
-        </Text>
-      </View>
-    </Pressable>
+    <Tabs screenOptions={{ headerShown: false }} tabBar={(props) => <Bar {...props} />}>
+      {TABS.map((t) => <Tabs.Screen key={t.name} name={t.name} />)}
+    </Tabs>
   );
 }
 
-type TabBarProps = {
-  state: { index: number; routes: { key: string; name: string }[] };
-  navigation: {
-    emit: (e: { type: 'tabPress'; target: string; canPreventDefault: boolean }) => { defaultPrevented: boolean };
-    navigate: (name: string) => void;
-  };
-};
-
-function TabBar({ state, navigation }: TabBarProps) {
-  const insets = useSafeAreaInsets();
-  const { reminders } = useAuth();
-
-  const [rowWidth, setRowWidth] = useState(0);
-  const [keyboardUp, setKeyboardUp] = useState(false);
-
-  const slot = rowWidth > 0 ? rowWidth / state.routes.length : 0;
-  const x = useSharedValue(0);
-  const placed = useRef(false);
+/** Keeps reminders matching the lists, and opens the right screen from one. */
+function useReminders(): void {
+  const { subs, loans, ready } = useLedger();
+  const router = useRouter();
+  const tapped = Notifications.useLastNotificationResponse();
 
   useEffect(() => {
-    if (slot === 0) return;
-    const target = state.index * slot;
+    if (!ready) return;
+    // Twenty or so calls to the phone, kept clear of anything still moving.
+    const task = InteractionManager.runAfterInteractions(() => void rescheduleReminders({ subs, loans }));
+    return () => task.cancel();
+  }, [subs, loans, ready]);
 
-    // The first placement is a fact, not a transition — springing in from zero
-    // would animate the pill across the bar every time the app opens.
-    if (!placed.current) {
-      placed.current = true;
-      x.value = target;
-      return;
-    }
-    x.value = withSpring(target, theme.motion.enter);
-  }, [state.index, slot, x]);
-
-  /*
-   * The bar is absolutely positioned, so a resized window puts it directly on
-   * top of the keyboard — covering the list it is floating over at the exact
-   * moment the search field has already taken half the screen.
-   */
   useEffect(() => {
-    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardUp(true));
-    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardUp(false));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
+    const url = tapped?.notification.request.content.data?.url;
+    if (typeof url !== 'string') return;
+    Notifications.clearLastNotificationResponse();
+    router.push(url as Href);
+  }, [tapped, router]);
+}
 
-  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+/** Four places, and one big button for the thing people open the app to do. */
+function Bar({ state, navigation }: BottomTabBarProps) {
+  const s = useStyles();
+  const { color } = useTheme();
+  const { bottom } = useSafeAreaInsets();
+  const [open, setOpen] = useState(false);
+  const shown = useSharedValue(0);
+  const current = state.routes[state.index].name;
 
-  if (keyboardUp) return null;
+  const toggle = useCallback((next: boolean) => {
+    setOpen(next);
+    shown.value = next ? withSpring(1, motion.settle) : withTiming(0, { duration: 180 });
+  }, [shown]);
+
+  useEffect(() => {
+    if (!open) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      toggle(false);
+      return true;
+    });
+    return () => back.remove();
+  }, [open, toggle]);
+
+  const turn = useAnimatedStyle(() => ({ transform: [{ rotate: `${shown.value * 135}deg` }] }));
+  const tab = (t: (typeof TABS)[number]) => (
+    <Tab
+      key={t.name}
+      {...t}
+      on={t.name === current}
+      onPress={() => {
+        toggle(false);
+        navigation.navigate(t.name);
+      }}
+    />
+  );
 
   return (
-    <View style={[s.wrap, { paddingBottom: Math.max(insets.bottom, 10) }]} testID="tab-bar">
-      <View style={s.card}>
-        <View
-          style={s.row}
-          onLayout={(e) => setRowWidth(e.nativeEvent.layout.width)}
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      {/* Lists fade out under the bar instead of running into it. */}
+      <LinearGradient
+        colors={[`${color.page}00`, color.page]}
+        style={[s.fade, { height: bottom + NAV.height + NAV.gap * 2 }]}
+        pointerEvents="none"
+      />
+      <AddMenu shown={shown} open={open} bottom={bottom} onClose={() => toggle(false)} />
+      <View style={[s.bar, { bottom: bottom + NAV.gap }]} accessibilityRole="tablist">
+        {TABS.slice(0, 2).map(tab)}
+        <Press
+          onPress={() => toggle(!open)}
+          haptic="press"
+          scale={0.88}
+          expanded={open}
+          label={open ? 'Close' : 'Add something'}
+          style={s.add}
+          testID="tab-add"
         >
-          {slot > 0 && (
-            <Animated.View
-              style={[s.pill, { width: slot - PILL_INSET * 2, left: PILL_INSET }, pill]}
-              pointerEvents="none"
-            />
-          )}
-
-          {state.routes.map((route, idx) => {
-            const focused = state.index === idx;
-            return (
-              <TabItem
-                key={route.key}
-                routeName={route.name}
-                focused={focused}
-                onPress={() => {
-                  const event = navigation.emit({
-                    type: 'tabPress', target: route.key, canPreventDefault: true,
-                  });
-                  if (!focused && !event.defaultPrevented) navigation.navigate(route.name);
-                }}
-                badgeCount={route.name === 'dashboard' ? reminders?.length ?? 0 : 0}
-              />
-            );
-          })}
-        </View>
+          <Animated.View style={turn}><Ionicons name="add" size={32} color="#0F0E14" /></Animated.View>
+        </Press>
+        {TABS.slice(2).map(tab)}
       </View>
     </View>
   );
 }
 
-const s = StyleSheet.create({
-  wrap: { position: 'absolute', left: 16, right: 16, bottom: 6 },
-  card: {
-    backgroundColor: theme.color.raised,
-    borderRadius: theme.radius.xl,
-    paddingVertical: 9,
-    paddingHorizontal: 6,
-    ...theme.shadow.lg,
-  },
-  row: { flexDirection: 'row' },
-  item: { flex: 1, alignItems: 'center' },
-  itemInner: { alignItems: 'center', paddingHorizontal: 8, minWidth: 56 },
-  pill: {
-    position: 'absolute', top: 0, height: PILL_H,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.inverse,
-  },
-  iconRow: { height: PILL_H, alignItems: 'center', justifyContent: 'center' },
-  iconOverlay: { alignItems: 'center', justifyContent: 'center' },
-  label: {
-    fontSize: 10, fontWeight: '700', color: theme.color.inkSoft,
-    letterSpacing: 0.2, marginTop: 3,
-  },
-  labelActive: { color: theme.color.ink, fontWeight: '800' },
-  badge: {
-    position: 'absolute', top: 0, right: -11,
-    minWidth: 16, height: 16, paddingHorizontal: 4,
-    borderRadius: 8, backgroundColor: theme.color.brandPrimary,
-    alignItems: 'center', justifyContent: 'center',
-    borderWidth: 2, borderColor: theme.color.raised,
-  },
-  badgeText: { color: '#FFFFFF', fontSize: 9, fontWeight: '800' },
-});
+function Tab({ name, label, icon, on, onPress }: (typeof TABS)[number] & { on: boolean; onPress: () => void }) {
+  const s = useStyles();
+  const { color } = useTheme();
+  const lit = useSharedValue(on ? 1 : 0);
+  const hop = useSharedValue(0);
 
-export default function TabsLayout() {
-  const { user, loading } = useAuth();
-  if (loading) return null;
-  if (!user) return <Redirect href="/auth" />;
+  useEffect(() => {
+    lit.value = withTiming(on ? 1 : 0, { duration: 160 });
+    if (on) hop.value = withSequence(withTiming(-4, { duration: 90 }), withSpring(0, motion.press));
+  }, [on, lit, hop]);
+
+  const lift = useAnimatedStyle(() => ({ transform: [{ translateY: hop.value }] }));
+  const shade = useAnimatedStyle(() => ({
+    color: interpolateColor(lit.value, [0, 1], [color.nightMuted, color.onNight]),
+  }));
+
   return (
-    <Tabs
-      screenOptions={{ headerShown: false }}
-      tabBar={(props) => <TabBar {...(props as unknown as TabBarProps)} />}
+    <Press
+      onPress={onPress}
+      haptic="select"
+      scale={0.9}
+      role="tab"
+      selected={on}
+      label={label}
+      style={s.tab}
+      testID={`tab-${name}`}
     >
-      <Tabs.Screen name="dashboard" />
-      <Tabs.Screen name="subscriptions" />
-      <Tabs.Screen name="insights" />
-    </Tabs>
+      <Animated.View style={lift}>
+        <Ionicons name={on ? icon : `${icon}-outline`} size={23} color={on ? color.onNight : color.nightMuted} />
+      </Animated.View>
+      <Animated.Text style={[s.label, shade]} maxFontSizeMultiplier={1.1}>{label}</Animated.Text>
+    </Press>
   );
 }
+
+const useStyles = themed((t) => ({
+  fade: { position: 'absolute', left: 0, right: 0, bottom: 0 },
+  bar: {
+    position: 'absolute', left: NAV.gap, right: NAV.gap, height: NAV.height, borderRadius: NAV.height / 2,
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8,
+    backgroundColor: t.dark ? t.color.nightRaised : t.color.night,
+  },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3, height: NAV.height },
+  label: { fontFamily: FONT, fontSize: 14, fontWeight: '600' },
+  add: {
+    width: 56, height: 56, borderRadius: 28, marginHorizontal: 6, alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#CFC8F6',
+  },
+}));

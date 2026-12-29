@@ -1,193 +1,118 @@
 import { Stack, type ErrorBoundaryProps } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useCallback, useEffect, useState } from 'react';
-import { LogBox, Pressable, StyleSheet, Text, View } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
+import React, { useCallback, useEffect, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
-
 import { AuthProvider, useAuth } from '@/src/auth-context';
+import { LedgerProvider } from '@/src/ledger';
 import { PurchaseProvider } from '@/src/purchases';
-import { AnimatedSplash } from '@/src/animated-splash';
-import { theme } from '@/src/theme';
+import { returnGmailAccess } from '@/src/session-data';
+import { Splash } from '@/src/splash';
+import { ThemeProvider, useTheme } from '@/src/theme';
 
-LogBox.ignoreAllLogs(true);
-
-/*
- * Screen freezing is deliberately OFF.
- *
- * `enableFreeze(true)` used to be here, to stop off-screen tabs re-rendering on
- * every context change. It cost more than it saved: a frozen subtree does not
- * apply context updates, so a subscription added, deleted or scanned in refreshed
- * the list while Home was frozen, and Home came back showing the old total. The
- * money was wrong on screen until the app was killed and reopened.
- *
- * Two separate repairs were tried on top of it - awaiting refreshSubs() before
- * navigating back, and a useFocusEffect re-read on every tab - and the totals
- * still came back stale, because both write into a context the frozen screen is
- * not listening to. The bug was never in the refresh; it was in the freeze.
- *
- * Three tabs and a handful of pushed screens do not need this optimisation. Do
- * not reintroduce it to fix a render count.
- */
-
-// Held open only until this component mounts, so the native splash hands over
-// to AnimatedSplash — which is pixel-matched to it — with no flash of blank
-// screen between the two.
-SplashScreen.preventAutoHideAsync().catch(() => {
-  // Already hidden, or the module is unavailable. Nothing to recover from: the
-  // app renders either way, and the handoff is cosmetic.
-});
-
-/**
- * What the user sees instead of a white screen.
- *
- * Expo Router renders this in place of the whole tree when a descendant throws
- * during render. Without it an error anywhere — one malformed row, one date the
- * parser rejects — takes the app to blank with no way out but force-quitting,
- * and a force-quit relaunches straight back into whatever threw.
- *
- * Deliberately built from plain View, Text and Pressable. This is what runs when
- * the app is already broken, so it depends on nothing that could be the thing
- * that broke: no context, no animation, no shared components.
- */
-export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
-  return (
-    <View style={crash.root}>
-      <View style={crash.mark} />
-      <Text style={crash.title}>That didn&rsquo;t work</Text>
-      <Text style={crash.body}>
-        Something went wrong drawing this screen. Your subscriptions are saved and
-        untouched — nothing has been lost.
-      </Text>
-
-      {__DEV__ && <Text style={crash.detail}>{error.message}</Text>}
-
-      <Pressable
-        onPress={retry}
-        style={({ pressed }) => [crash.button, pressed && crash.buttonPressed]}
-        accessibilityRole="button"
-        accessibilityLabel="Try again"
-      >
-        <Text style={crash.buttonLabel}>Try again</Text>
-      </Pressable>
-
-      <Text style={crash.help}>
-        If it keeps happening, email taskteamprosupport@gmail.com
-      </Text>
-    </View>
-  );
-}
-
-/**
- * Holds the splash until the session restore has settled.
- *
- * Separate from RootLayout because `useAuth` needs a provider above it, and
- * RootLayout is what renders that provider.
- */
-function Splash({ onFinish, onFadeStart }: { onFinish: () => void; onFadeStart: () => void }) {
-  const { loading } = useAuth();
-  return <AnimatedSplash ready={!loading} onFinish={onFinish} onFadeStart={onFadeStart} />;
-}
+// The phone's launch screen stays up until ours, drawn the same, is behind it.
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
 export default function RootLayout() {
-  const [splashDone, setSplashDone] = useState(false);
-  const [brandGone, setBrandGone] = useState(false);
-
   useEffect(() => {
-    // Icon fonts ship inside the binary via react-native-vector-icons
-    // autolinking, so there is nothing to load and nothing to wait for. This
-    // used to await a CDN download that only Expo Go ever needed, which meant a
-    // cold start could stall on someone else's uptime.
     SplashScreen.hideAsync().catch(() => {});
+    void returnGmailAccess();
   }, []);
 
-  const handleFadeStart = useCallback(() => setBrandGone(true), []);
-  const handleFinish = useCallback(() => setSplashDone(true), []);
-
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={styles.fill}>
       <SafeAreaProvider>
-        <AuthProvider>
-          {/* Inside AuthProvider: entitlements are partly the server's answer,
-              so this needs a user before it can settle. It never blocks render
-              — screens see `ready: false` and simply hold their buy buttons. */}
-          <PurchaseProvider>
-            {/* Light content while the coral gradient fills the screen, dark the
-                moment it starts dissolving. Switching at the end of the fade
-                instead would leave white text on a background already turned
-                cream, for the length of the cross-fade. */}
-            <StatusBar style={brandGone ? 'dark' : 'light'} />
-            <Stack
-              screenOptions={{
-                headerShown: false,
-                contentStyle: { backgroundColor: theme.color.surface },
-                animation: 'fade',
-              }}
-            />
-            {/* Rendered after <Stack> so it overlays the app, and unmounted for
-                good once the animation finishes. */}
-            {!splashDone && <Splash onFinish={handleFinish} onFadeStart={handleFadeStart} />}
-          </PurchaseProvider>
-        </AuthProvider>
+        <ThemeProvider>
+          <AuthProvider>
+            <LedgerProvider>
+              <PurchaseProvider>
+                <Screens />
+              </PurchaseProvider>
+            </LedgerProvider>
+          </AuthProvider>
+        </ThemeProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
-const crash = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: theme.color.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: theme.space.xl,
+/**
+ * Off-screen tabs are not frozen. A frozen screen misses changes to shared
+ * data, so Home came back showing a total from before the last payment.
+ */
+function Screens() {
+  const { user, loading } = useAuth();
+  const { dark, color } = useTheme();
+  const [opened, setOpened] = useState(false);
+  const open = useCallback(() => setOpened(true), []);
+
+  return (
+    <View style={[styles.fill, { backgroundColor: color.page }]}>
+      <StatusBar style={!opened || dark ? 'light' : 'dark'} />
+      {!loading && (
+        <Stack
+          screenOptions={{
+            headerShown: false,
+            contentStyle: { backgroundColor: color.page },
+            animation: Platform.OS === 'android' ? 'slide_from_right' : 'default',
+          }}
+        >
+          <Stack.Screen name="index" options={{ animation: 'none' }} />
+          <Stack.Protected guard={user !== null}>
+            <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
+            <Stack.Screen name="add" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="income" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="lend" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="subscription/[id]" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="savings" />
+            <Stack.Screen name="budgets" />
+            <Stack.Screen name="spends" />
+            <Stack.Screen name="wallet" />
+            <Stack.Screen name="money-in" />
+            <Stack.Screen name="person/[name]" />
+            <Stack.Screen name="profile" />
+          </Stack.Protected>
+          <Stack.Protected guard={user === null}>
+            <Stack.Screen name="auth" options={{ animation: 'fade' }} />
+          </Stack.Protected>
+        </Stack>
+      )}
+      {!opened && <Splash ready={!loading} onDone={open} />}
+    </View>
+  );
+}
+
+/**
+ * Shown when a screen fails to draw. Built from plain parts and fixed colours,
+ * because anything shared could be the thing that broke.
+ */
+export function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
+  return (
+    <View style={styles.crash}>
+      <Text style={styles.crashTitle}>This screen did not open</Text>
+      <Text style={styles.crashBody}>Everything you have written down is saved.</Text>
+      {__DEV__ && <Text style={styles.crashBody}>{error.message}</Text>}
+      <Pressable onPress={retry} style={styles.crashButton} accessibilityRole="button">
+        <Text style={styles.crashLabel}>Try again</Text>
+      </Pressable>
+      <Text style={styles.crashBody}>If it keeps happening, email taskteamprosupport@gmail.com</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  fill: { flex: 1 },
+  crash: {
+    flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 32,
+    backgroundColor: '#F4F3F8',
   },
-  mark: {
-    width: 46,
-    height: 46,
-    borderRadius: 7,
-    backgroundColor: theme.color.brand,
-    transform: [{ rotate: '45deg' }],
-    marginBottom: theme.space.xxl,
+  crashTitle: { fontSize: 24, fontWeight: '700', color: '#0F0E14', textAlign: 'center' },
+  crashBody: { fontSize: 16, lineHeight: 23, color: '#494656', textAlign: 'center' },
+  crashButton: {
+    minHeight: 54, paddingHorizontal: 32, borderRadius: 27, justifyContent: 'center',
+    backgroundColor: '#0F0E14',
   },
-  title: {
-    ...theme.type.title2,
-    color: theme.color.ink,
-    textAlign: 'center',
-  },
-  body: {
-    ...theme.type.body,
-    color: theme.color.inkSoft,
-    textAlign: 'center',
-    marginTop: theme.space.md,
-    maxWidth: 320,
-  },
-  detail: {
-    ...theme.type.caption,
-    color: theme.color.error,
-    textAlign: 'center',
-    marginTop: theme.space.lg,
-    maxWidth: 320,
-  },
-  button: {
-    marginTop: theme.space.xxl,
-    minHeight: 52,
-    justifyContent: 'center',
-    paddingHorizontal: theme.space.xxl,
-    borderRadius: theme.radius.pill,
-    backgroundColor: theme.color.brand,
-  },
-  buttonPressed: { backgroundColor: theme.color.brandPrimary },
-  buttonLabel: {
-    ...theme.type.bodyStrong,
-    color: theme.color.onBrand,
-    textAlign: 'center',
-  },
-  help: {
-    ...theme.type.caption,
-    color: theme.color.inkMuted,
-    textAlign: 'center',
-    marginTop: theme.space.xl,
-  },
+  crashLabel: { fontSize: 17, fontWeight: '600', color: '#FFFFFF' },
 });

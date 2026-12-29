@@ -5,7 +5,7 @@
  * was stamped "approx Feb 2026" and was months out of date by the time anyone
  * read it — the failure mode a hardcoded rate always has.
  *
- * Conversion stays *synchronous* on purpose: the dashboard, insights and
+ * Conversion stays *synchronous* on purpose: Home, Reports and
  * calendar all total subscriptions inside `useMemo` during render. The live
  * rate lives in a module-level cache that screens subscribe to through
  * `useExchangeRate()`, so a rate arriving mid-session re-renders the totals
@@ -55,7 +55,7 @@ function announce(): void {
 
 /**
  * A malformed, inverted (0.011 rather than 88) or wildly out-of-range response
- * must never reach the dashboard. A wrong rate is worse than a stale one
+ * must never reach a total. A wrong rate is worse than a stale one
  * because it looks just as authoritative.
  */
 function isSane(rate: unknown): rate is number {

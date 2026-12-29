@@ -34,15 +34,13 @@ type SubscriptionRow = {
   snoozed_until: string | null;
   is_trial: boolean;
   trial_ends: string | null;
-  /**
-   * The day of the month the merchant bills on. Nullable because the column was
-   * added after the first release and the migration is run by hand — the client
-   * falls back to the day in `next_renewal` when it is absent. See
-   * supabase/schema.sql.
-   */
+  /** The day of the month the merchant bills on. Null on the oldest rows. */
   anchor_day: number | null;
-  /** Packed payment method; see src/gmail/payment-method.ts. */
+  /** The name of a saved payment method; see src/payment-methods.ts. */
   payment_method: string | null;
+  /** Set by a trigger when status leaves 'active', cleared when it returns. */
+  ended_on: string | null;
+  for_work: boolean;
   created_at: string;
 };
 
@@ -58,9 +56,6 @@ type PriceChangeRow = {
   changed_at: string;
 };
 
-
-export type ExpenseSource = 'manual' | 'gmail';
-
 /** One-off spending. See supabase/migrations/20260831_expenses.sql. */
 type ExpenseRow = {
   id: string;
@@ -71,14 +66,10 @@ type ExpenseRow = {
   spent_on: string;
   category: string;
   payment_method: string | null;
-  source: ExpenseSource;
-  /** The Gmail message this came from; null for anything typed by hand. */
-  message_id: string | null;
-  subscription_id: string | null;
+  for_work: boolean;
   notes: string | null;
   created_at: string;
 };
-
 
 /** A monthly cap. Category '*' is the whole month. */
 type BudgetTableRow = {
@@ -90,6 +81,57 @@ type BudgetTableRow = {
   includes_subscriptions: boolean;
   created_at: string;
   updated_at: string;
+};
+
+/** A way of paying, named by its owner. See migrations/20261229_redesign.sql. */
+type PaymentMethodRow = {
+  id: string;
+  user_id: string;
+  label: string;
+  kind: 'cash' | 'upi' | 'card' | 'bank' | 'wallet';
+  /** How much its owner said was in it, or null if they never have. */
+  balance: number | null;
+  /** When they said so. Set by a trigger. */
+  balance_at: string | null;
+  created_at: string;
+};
+
+/** Money given to someone, or taken from them. */
+type LoanRow = {
+  id: string;
+  user_id: string;
+  person: string;
+  direction: 'lent' | 'borrowed';
+  amount: number;
+  currency: string;
+  given_on: string;
+  due_on: string | null;
+  payment_method: string | null;
+  created_at: string;
+};
+
+type LoanPaymentRow = {
+  id: string;
+  user_id: string;
+  loan_id: string;
+  amount: number;
+  paid_on: string;
+  payment_method: string | null;
+  created_at: string;
+};
+
+/** A salary, a gift, a refund. One row however often it repeats. */
+type IncomeRow = {
+  id: string;
+  user_id: string;
+  name: string;
+  amount: number;
+  currency: string;
+  starts_on: string;
+  repeats: 'once' | BillingCycle;
+  ended_on: string | null;
+  payment_method: string | null;
+  created_at: string;
 };
 
 export type Database = {
@@ -120,9 +162,9 @@ export type Database = {
           snoozed_until?: string | null;
           is_trial?: boolean;
           trial_ends?: string | null;
-          /** Optional: absent on databases where the migration has not run. */
           anchor_day?: number | null;
           payment_method?: string | null;
+          for_work?: boolean;
           created_at?: string;
         };
         Row: SubscriptionRow;
@@ -140,9 +182,7 @@ export type Database = {
           spent_on: string;
           category?: string;
           payment_method?: string | null;
-          source?: ExpenseSource;
-          message_id?: string | null;
-          subscription_id?: string | null;
+          for_work?: boolean;
           notes?: string | null;
           created_at?: string;
         };
@@ -163,6 +203,38 @@ export type Database = {
         };
         Row: BudgetTableRow;
         Update: Partial<Omit<BudgetTableRow, 'id' | 'user_id'>>;
+        Relationships: [];
+      };
+      payment_methods: {
+        Row: PaymentMethodRow;
+        Insert: Pick<PaymentMethodRow, 'user_id' | 'label' | 'kind'>;
+        Update: Partial<Pick<PaymentMethodRow, 'balance'>>;
+        Relationships: [];
+      };
+      loans: {
+        Row: LoanRow;
+        Insert: Omit<LoanRow, 'id' | 'created_at'>;
+        Update: Partial<Omit<LoanRow, 'id' | 'user_id' | 'created_at'>>;
+        Relationships: [];
+      };
+      loan_payments: {
+        Row: LoanPaymentRow;
+        Insert: Omit<LoanPaymentRow, 'id' | 'created_at'>;
+        Update: never;
+        Relationships: [
+          {
+            foreignKeyName: 'loan_payments_loan_id_user_id_fkey';
+            columns: ['loan_id', 'user_id'];
+            isOneToOne: false;
+            referencedRelation: 'loans';
+            referencedColumns: ['id', 'user_id'];
+          },
+        ];
+      };
+      incomes: {
+        Row: IncomeRow;
+        Insert: Omit<IncomeRow, 'id' | 'created_at'>;
+        Update: Partial<Omit<IncomeRow, 'id' | 'user_id' | 'created_at'>>;
         Relationships: [];
       };
       // Rows are written only by the trigger in schema.sql, so there is no

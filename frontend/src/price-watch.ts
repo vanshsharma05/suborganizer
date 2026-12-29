@@ -30,8 +30,8 @@ export type PriceRise = {
 };
 
 /**
- * Below this, a change is noise rather than news — a corrected typo, a rounding
- * difference from a Gmail scan. Percentage rather than an absolute floor because
+ * Below this, a change is noise rather than news — a corrected typo or a
+ * rounding difference. Percentage rather than an absolute floor because
  * the app holds both rupee and dollar amounts, and any fixed number would be
  * wrong for one of them.
  */
@@ -61,9 +61,8 @@ export function findPriceRises(
     /*
      * Two amounts in different currencies are not a price change.
      *
-     * The Gmail scan guesses a currency from a receipt and sometimes guesses
-     * wrong; the user corrects it, and that single edit moves both the amount
-     * and the currency. Subtracting one from the other then produces a number
+     * Correcting a subscription entered in the wrong currency moves the amount
+     * and the currency in one edit. Subtracting one from the other then produces a number
      * with no meaning: $9.99 corrected to ₹799 is not a 7898% rise, it is the
      * same subscription described properly for the first time.
      *
@@ -93,18 +92,10 @@ export function findPriceRises(
       delta,
       percent,
       // Reuses monthlyEquivalent so a weekly or yearly cycle is handled the
-      // same way the dashboard totals handle it, rather than diverging.
+      // same way the totals handle it, rather than diverging.
       annualDelta: monthlyEquivalent(delta, sub.billing_cycle) * 12,
     });
   }
 
   return rises.sort((a, b) => b.annualDelta - a.annualDelta);
-}
-
-/**
- * The total extra per year across every unaddressed rise — the headline number
- * for the alert, and the reason to look at the list at all.
- */
-export function totalAnnualIncrease(rises: PriceRise[]): number {
-  return rises.reduce((sum, r) => sum + r.annualDelta, 0);
 }

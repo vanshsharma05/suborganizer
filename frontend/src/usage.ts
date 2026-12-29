@@ -47,11 +47,6 @@ export function record(
   return { ...log, [id]: { on: toISODate(today), used } };
 }
 
-export function forget(log: UsageLog, id: string): UsageLog {
-  const { [id]: _gone, ...rest } = log;
-  return rest;
-}
-
 /** Days since an answer was given, or null if there is none we can read. */
 export function ageOf(log: UsageLog, id: string, today: Date = new Date()): number | null {
   const answer = log[id];

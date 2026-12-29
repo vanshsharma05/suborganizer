@@ -1,125 +1,62 @@
 /**
- * Getting the data back out.
+ * Everything someone has written down, as a spreadsheet.
  *
- * People will not put a year of their spending into an app they cannot get it
- * out of, and they are right not to. Export is not a power-user feature; it is
- * the thing that makes the rest of the app safe to commit to.
- *
- * Two formats, for two different questions. CSV is for "give me everything, I
- * have a spreadsheet". The summary is for "what did this month look like",
- * which is what actually gets shared with a partner or an accountant.
- *
- * Pure. No imports.
+ * People only put a year of spending into an app they can get it out of again,
+ * so this is free and complete.
  */
 
-export type ExportRow = {
-  kind: 'subscription' | 'expense';
-  name: string;
-  amount: number;
-  currency: string;
-  category: string;
-  /** ISO yyyy-mm-dd: the renewal for a subscription, the day for an expense. */
-  date: string;
-  paymentMethod?: string | null;
-  status?: string | null;
-  cycle?: string | null;
-};
+import type { Expense, Income, Loan, Subscription } from './api';
+import { categoryOf } from './categories';
+import { owedOn } from './loans';
+import { methodLabel } from './payment-methods';
 
 /**
- * Quote a CSV field, and defuse it.
- *
- * The quoting half is ordinary: wrap in quotes, double any quote inside.
- *
- * The other half is not optional. A cell beginning `=`, `+`, `-` or `@` is
- * treated as a formula by Excel, Sheets and LibreOffice, so a merchant called
- * `=HYPERLINK("http://evil","click")` becomes live content in the user's
- * spreadsheet — and merchant names in this app come from scanned email, which
- * is to say from strangers. Prefixing a single quote is the standard defusal
- * and is invisible in every spreadsheet that opens it.
+ * A quoted cell. One starting with `=`, `+`, `-` or `@` would run as a formula
+ * in a spreadsheet, so those get a leading quote mark, which stays invisible.
  */
-function cell(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return '';
-  const s = String(value);
-  const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+function cell(value: string | number): string {
+  const text = String(value);
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
 const HEADERS = [
-  'Type', 'Name', 'Amount', 'Currency', 'Category',
-  'Date', 'Payment method', 'Status', 'Billing cycle',
+  'Type', 'Name', 'Amount', 'Currency', 'Category', 'Date', 'Paid with', 'For work', 'Repeats',
+  'Status', 'Notes',
 ];
 
-export function toCSV(rows: ExportRow[]): string {
-  const lines = [HEADERS.map(cell).join(',')];
-  for (const r of rows) {
-    lines.push([
-      cell(r.kind === 'subscription' ? 'Subscription' : 'Expense'),
-      cell(r.name),
-      cell(r.amount.toFixed(2)),
-      cell(r.currency),
-      cell(r.category),
-      cell(r.date),
-      cell(r.paymentMethod ?? ''),
-      cell(r.status ?? ''),
-      cell(r.cycle ?? ''),
-    ].join(','));
-  }
-  // Trailing newline: without it, some tools drop the last row.
-  return `${lines.join('\r\n')}\r\n`;
-}
-
-export type MonthSummary = {
-  monthLabel: string;
-  spent: number;
-  subscriptionCost: number;
-  total: number;
-  byCategory: [string, number][];
-  topMerchants: [string, number][];
-  transactionCount: number;
-  budget: number | null;
-};
-
-/**
- * The month as a few lines of plain text.
- *
- * Plain text rather than a generated PDF because this gets pasted into
- * WhatsApp, and a PDF of six numbers is a worse object than the six numbers.
- */
-export function monthlyReport(s: MonthSummary, fmt: (n: number) => string): string {
-  const out: string[] = [`SubOrganizer — ${s.monthLabel}`, ''];
-
-  out.push(`Total          ${fmt(s.total)}`);
-  out.push(`  Spending     ${fmt(s.spent)}  (${s.transactionCount} transaction${s.transactionCount === 1 ? '' : 's'})`);
-  out.push(`  Subscriptions ${fmt(s.subscriptionCost)}`);
-
-  if (s.budget !== null) {
-    const diff = s.budget - s.total;
-    out.push('');
-    out.push(diff >= 0
-      ? `Budget ${fmt(s.budget)} — under by ${fmt(diff)}`
-      : `Budget ${fmt(s.budget)} — over by ${fmt(-diff)}`);
-  }
-
-  if (s.byCategory.length > 0) {
-    out.push('', 'Where it went');
-    for (const [category, amount] of s.byCategory.slice(0, 6)) {
-      const share = s.total > 0 ? Math.round((amount / s.total) * 100) : 0;
-      out.push(`  ${category.padEnd(14)} ${fmt(amount).padStart(10)}  ${share}%`);
-    }
-  }
-
-  if (s.topMerchants.length > 0) {
-    out.push('', 'Biggest');
-    for (const [name, amount] of s.topMerchants.slice(0, 5)) {
-      out.push(`  ${name.padEnd(14)} ${fmt(amount).padStart(10)}`);
-    }
-  }
-
-  return out.join('\n');
-}
-
-/** A filename that sorts chronologically and survives every filesystem. */
-export function exportFilename(kind: 'all' | 'expenses', monthISO?: string): string {
-  const stamp = monthISO ?? new Date().toISOString().slice(0, 10);
-  return `suborganizer-${kind}-${stamp}.csv`;
+export function toCSV({ subs, expenses, incomes, loans }: {
+  subs: readonly Subscription[];
+  expenses: readonly Expense[];
+  incomes: readonly Income[];
+  loans: readonly Loan[];
+}): string {
+  const rows = [
+    HEADERS,
+    ...subs.map((s) => [
+      'Subscription', s.name, s.amount.toFixed(2), s.currency ?? 'INR', categoryOf(s.category).label,
+      s.next_renewal, methodLabel(s.payment_method), s.for_work ? 'Yes' : 'No', s.billing_cycle,
+      s.status, s.notes ?? '',
+    ]),
+    ...expenses.map((e) => [
+      'Spend', e.merchant, e.amount.toFixed(2), e.currency, categoryOf(e.category).label,
+      e.spent_on, methodLabel(e.payment_method), e.for_work ? 'Yes' : 'No', '', '', e.notes ?? '',
+    ]),
+    ...incomes.map((i) => [
+      'Money in', i.name, i.amount.toFixed(2), i.currency, '', i.starts_on, methodLabel(i.payment_method),
+      '', i.repeats, i.ended_on ? `Until ${i.ended_on}` : '', '',
+    ]),
+    ...loans.flatMap((l) => [
+      [
+        l.direction === 'lent' ? 'Lent' : 'Borrowed', l.person, l.amount.toFixed(2), l.currency, '', l.given_on,
+        methodLabel(l.payment_method), '', '', owedOn(l) === 0 ? 'Settled' : 'Open', l.due_on ? `Due ${l.due_on}` : '',
+      ],
+      ...l.repayments.map((r) => [
+        l.direction === 'lent' ? 'Got back' : 'Gave back', l.person, r.amount.toFixed(2), l.currency, '', r.paid_on,
+        methodLabel(r.payment_method), '', '', '', '',
+      ]),
+    ]),
+  ];
+  // The mark at the start is what makes Excel read ₹ and Hindi names correctly.
+  return `\uFEFF${rows.map((r) => r.map(cell).join(',')).join('\r\n')}\r\n`;
 }

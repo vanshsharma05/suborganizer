@@ -1,464 +1,229 @@
 /**
- * Motion primitives.
+ * Touch feedback and movement.
  *
- * Every animation in the app is assembled from these, for one reason: an
- * interface feels like a single piece of software when everything moves on the
- * same curves, and like a pile of screens when each one improvises. The curves
- * live in `theme.motion` and nothing here invents its own.
- *
- * Two things worth knowing before editing:
- *
- *   Worklets cannot call imported JS. Anything inside `useAnimatedStyle` or
- *   `useAnimatedProps` runs on the UI thread, where the module graph does not
- *   exist. `groupDigits` below is marked `'worklet'` and duplicates logic from
- *   currency.ts for exactly this reason — not an oversight.
- *
- *   Counting numbers never touch React state. The obvious implementation —
- *   requestAnimationFrame plus setState — re-renders a component sixty times a
- *   second and drops frames the moment anything else is happening, which is
- *   precisely when a number is usually counting. `CountUp` writes into a
- *   TextInput's `text` prop from the UI thread instead, so the JS thread is free.
+ * Everything animates on the UI thread and nothing sets React state per frame,
+ * so a busy screen never makes a movement stutter. Reanimated follows the
+ * phone's "reduce motion" setting for every animation here by default.
  */
 
+import * as Haptics from 'expo-haptics';
 import React, { useEffect } from 'react';
 import {
-  Pressable, StyleSheet, TextInput, View, type StyleProp, type ViewStyle,
+  Pressable, StyleSheet, TextInput, View, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import Animated, {
-  Easing,
-  Extrapolation,
-  interpolate,
-  useAnimatedProps,
-  useAnimatedStyle,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withSequence,
-  withSpring,
-  withTiming,
-  type SharedValue,
+  Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming,
 } from 'react-native-reanimated';
-import { theme } from './theme';
+import { symbolFor } from './currency';
+import { FONT } from './text';
+import { motion, radius, useTheme } from './theme';
 
-const AnimatedTextInput = Animated.createAnimatedComponent(TextInput);
+const AnimatedInput = Animated.createAnimatedComponent(TextInput);
 
-/**
- * Haptics that can never take the app down.
- *
- * A synchronous throw, not just a rejected promise: on a dev client built before
- * expo-haptics was added, the native module is missing and calling into it
- * throws immediately — which a trailing `.catch` does not cover. Every button in
- * the app goes through here, so getting that wrong is a white screen rather than
- * a missing buzz.
- */
-export function tapFeedback(kind: 'light' | 'medium' | 'selection'): void {
-  try {
-    if (kind === 'selection') void Haptics.selectionAsync().catch(() => {});
-    else {
-      void Haptics.impactAsync(
-        kind === 'medium' ? Haptics.ImpactFeedbackStyle.Medium : Haptics.ImpactFeedbackStyle.Light,
-      ).catch(() => {});
-    }
-  } catch {
-    // No motor, no module, or the OS declined. Purely decorative.
-  }
+/** A small vibration. Never throws: some phones have no motor. */
+export function buzz(kind: 'select' | 'press' | 'success'): void {
+  const run =
+    kind === 'select' ? Haptics.selectionAsync()
+    : kind === 'press' ? Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light)
+    : Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+  run.catch(() => {});
 }
 
-// ------------------------------------------------------------------- press --
+/** Style properties that place an element in its parent rather than draw it. */
+const PLACEMENT = [
+  'flex', 'flexGrow', 'flexShrink', 'flexBasis', 'alignSelf', 'width', 'minWidth', 'maxWidth',
+  'position', 'top', 'right', 'bottom', 'left', 'zIndex', 'margin', 'marginTop', 'marginRight',
+  'marginBottom', 'marginLeft', 'marginHorizontal', 'marginVertical',
+] as const;
 
 /**
- * The standard touch response: a small, fast scale-down, and haptics on request.
+ * Anything that can be tapped. It shrinks slightly under the finger.
  *
- * The scale is deliberately slight. Anything past about 4% reads as the button
- * being pushed away rather than pressed, and on a large card it looks like the
- * layout is collapsing. Haptics fire on press-in, not on release, because the
- * point is to confirm the touch registered — by release the user already knows.
- *
- * **Haptics default to 'none', and that default is the whole point.** This used
- * to default to 'light', which meant all 84 pressables in the app buzzed: every
- * card, every settings row, every category chip, every back arrow. A phone that
- * vibrates at every touch is not giving feedback, it is making noise — the
- * signal only means something if most taps are silent.
- *
- * Ask for one only where the tap *commits* to something: a primary button, a
- * toggle changing state ('selection'), a destructive confirmation. Navigating,
- * opening a row and scrolling a list get nothing.
+ * Placement styles go on the outside and the rest on the part that shrinks, so
+ * it lays out exactly like a View with the same style.
  */
 export function Press({
-  onPress,
-  children,
-  style,
-  scale = 0.97,
-  haptic = 'none',
-  disabled,
-  hitSlop,
-  accessibilityLabel,
-  testID,
+  onPress, children, style, scale = 0.97, haptic, disabled, hitSlop, label, role = 'button',
+  selected, expanded, testID,
 }: {
   onPress?: () => void;
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
   scale?: number;
-  /** `selection` is the flick a toggle should give — lighter than a tap on a button. */
-  haptic?: 'light' | 'medium' | 'selection' | 'none';
+  /** Only for taps that commit to something. A phone that always buzzes says nothing. */
+  haptic?: 'select' | 'press';
   disabled?: boolean;
-  /**
-   * Extra touchable area outside the drawn bounds.
-   *
-   * Some controls should not be 44pt of ink — a dismiss cross that big would
-   * dominate the row it sits in. This lets the target be the right size without
-   * the button having to be.
-   */
   hitSlop?: number;
-  /** Needed wherever the child is an icon, since there is no text to read out. */
-  accessibilityLabel?: string;
+  /** Read aloud by a screen reader. Needed when there is no text inside. */
+  label?: string;
+  role?: 'button' | 'tab' | 'radio' | 'switch' | 'link';
+  selected?: boolean;
+  expanded?: boolean;
   testID?: string;
 }) {
   const pressed = useSharedValue(0);
-
-  const animated = useAnimatedStyle(() => ({
-    transform: [{ scale: interpolate(pressed.value, [0, 1], [1, scale], Extrapolation.CLAMP) }],
+  const shrink = useAnimatedStyle(() => ({
+    transform: [{ scale: 1 - pressed.value * (1 - scale) }],
   }));
 
-  const tap = () => {
-    if (haptic !== 'none') tapFeedback(haptic);
-    pressed.value = withSpring(1, theme.motion.press);
-  };
-
-  /*
-   * How this control sits in its parent, lifted onto the Pressable.
-   *
-   * `style` goes on the animated view inside, because that is the thing being
-   * scaled. But the Pressable is what the parent actually lays out, so a
-   * `flex: 1` meant for a row never reached anything — the Pressable sized
-   * itself to its text and the caller got a control that would not share the
-   * row. Invisible in a column, where children stretch by default, and the
-   * reason a segmented control's slots bunched to one side.
-   *
-   * The split is by role: anything deciding where this sits in its parent —
-   * flex, position, margins, alignSelf — belongs on the Pressable, and
-   * everything describing how it looks stays on the animated view. Position
-   * especially: an eye button styled `position: absolute` was landing in normal
-   * flow and pushing the field it was meant to sit inside.
-   *
-   * The effect is that Press lays out exactly like the View a caller thinks
-   * they are styling, which is the only way this stops surprising people.
-   */
-  const {
-    flex, flexGrow, flexShrink, flexBasis, alignSelf,
-    width, minWidth, maxWidth,
-    position, top, right, bottom, left, zIndex,
-    margin, marginTop, marginRight, marginBottom, marginLeft,
-    marginHorizontal, marginVertical,
-    ...inner
-  } = StyleSheet.flatten(style) ?? {};
-
-  const outer: ViewStyle = {
-    flex, flexGrow, flexShrink, flexBasis, alignSelf,
-    width, minWidth, maxWidth,
-    position, top, right, bottom, left, zIndex,
-    margin, marginTop, marginRight, marginBottom, marginLeft,
-    marginHorizontal, marginVertical,
-  };
+  const drawn = { ...StyleSheet.flatten(style) } as Record<string, unknown>;
+  const placed: Record<string, unknown> = {};
+  for (const key of PLACEMENT) {
+    if (key in drawn) {
+      placed[key] = drawn[key];
+      delete drawn[key];
+    }
+  }
 
   return (
     <Pressable
-      style={outer}
-      onPressIn={tap}
+      style={placed as ViewStyle}
+      onPressIn={() => {
+        if (haptic) buzz(haptic);
+        pressed.value = withSpring(1, motion.press);
+      }}
       onPressOut={() => {
-        pressed.value = withSpring(0, theme.motion.press);
+        pressed.value = withSpring(0, motion.press);
       }}
       onPress={onPress}
       disabled={disabled}
       hitSlop={hitSlop}
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      accessibilityState={{ disabled: disabled === true }}
+      accessibilityRole={role}
+      accessibilityLabel={label}
+      accessibilityState={{
+        disabled: disabled === true,
+        selected: role === 'radio' || role === 'switch' ? undefined : selected,
+        checked: role === 'radio' || role === 'switch' ? selected === true : undefined,
+        expanded,
+      }}
       testID={testID}
     >
-      <Animated.View style={[inner, animated, disabled === true && { opacity: 0.45 }]}>
+      <Animated.View style={[drawn as ViewStyle, shrink, disabled && styles.disabled]}>
         {children}
       </Animated.View>
     </Pressable>
   );
 }
 
-// ---------------------------------------------------------------- entrance --
-
-/**
- * Fades and lifts its children in, optionally on a stagger.
- *
- * `index` multiplies the stagger delay, so a list maps straight onto it and
- * arrives as a cascade. Capped at ten because past roughly half a second of
- * total stagger the last item reads as broken rather than choreographed.
- */
-export function Reveal({
-  children,
-  index = 0,
-  delay = 0,
-  distance = 18,
-  style,
-  testID,
-}: {
-  children: React.ReactNode;
-  index?: number;
-  delay?: number;
-  distance?: number;
-  style?: StyleProp<ViewStyle>;
-  testID?: string;
-}) {
-  const v = useSharedValue(0);
-  const wait = delay + Math.min(index, 10) * theme.motion.stagger;
-
-  useEffect(() => {
-    v.value = withDelay(wait, withSpring(1, theme.motion.enter));
-  }, [v, wait]);
-
-  const animated = useAnimatedStyle(() => ({
-    opacity: interpolate(v.value, [0, 0.6], [0, 1], Extrapolation.CLAMP),
-    transform: [{ translateY: (1 - v.value) * distance }],
-  }));
-
-  return <Animated.View style={[style, animated]} testID={testID}>{children}</Animated.View>;
-}
-
-// ------------------------------------------------------------------ counts --
-
-/**
- * Groups digits the way the currency expects. Indian numbering puts the last
- * three together and then pairs — 12,34,567, not 1,234,567 — and getting that
- * wrong in an India-first app is immediately visible to every user.
- */
-// Exported so a caller can measure what CountUp is about to draw and size the
-// text to fit it. It is a worklet, but an ordinary function too — calling it
-// from the JS thread to count characters is fine.
+/** Commas where the currency puts them: 12,34,567 in rupees, 1,234,567 in dollars. */
 export function groupDigits(value: number, indian: boolean): string {
   'worklet';
-  const negative = value < 0;
   const digits = String(Math.abs(Math.round(value)));
-
-  let out = '';
-  if (indian && digits.length > 3) {
-    const head = digits.slice(0, digits.length - 3);
-    let paired = '';
-    for (let i = head.length; i > 0; i -= 2) {
-      const chunk = head.slice(Math.max(0, i - 2), i);
-      paired = paired ? `${chunk},${paired}` : chunk;
-    }
-    out = `${paired},${digits.slice(-3)}`;
-  } else {
-    for (let i = digits.length; i > 0; i -= 3) {
-      const chunk = digits.slice(Math.max(0, i - 3), i);
-      out = out ? `${chunk},${out}` : chunk;
-    }
+  let head = digits.slice(0, -3);
+  let out = digits.slice(-3);
+  const step = indian ? 2 : 3;
+  while (head) {
+    out = `${head.slice(-step)},${out}`;
+    head = head.slice(0, -step);
   }
-
-  return negative ? `-${out}` : out;
+  return value < 0 && out !== '0' ? `-${out}` : out;
 }
 
-/**
- * A figure that counts up to its value, entirely on the UI thread.
- *
- * Quartic-out: fast enough never to feel like waiting, slow enough at the tail
- * that the final digits are readable as they land. `active` gates it so a number
- * three screens away in a pager has not already finished by the time it is seen.
- */
-export function CountUp({
-  value,
-  symbol,
-  indian = true,
-  active = true,
-  style,
-  duration = theme.motion.duration.count,
-  testID,
-}: {
+/** The largest text size, up to `most`, at which an amount fits a width. */
+export function fitAmount(text: string, width: number, most: number): number {
+  const narrow = (text.match(/[,.\s]/g) ?? []).length;
+  // Widths of the bold digits and commas at this spacing, as shares of the text size.
+  return Math.min(most, Math.floor(width / ((text.length - narrow) * 0.59 + narrow * 0.25)));
+}
+
+/** The main number of a screen, as large as its length allows. */
+export function BigAmount({ value, currency, width, most = 82, center, style }: {
   value: number;
-  symbol: string;
-  indian?: boolean;
-  active?: boolean;
-  style?: object | object[];
-  duration?: number;
-  testID?: string;
+  currency: string;
+  /** Space there is for it. */
+  width: number;
+  most?: number;
+  center?: boolean;
+  style?: StyleProp<TextStyle>;
 }) {
-  const progress = useSharedValue(0);
-  const target = useSharedValue(value);
-
-  useEffect(() => {
-    target.value = value;
-    if (!active) {
-      progress.value = 0;
-      return;
-    }
-    progress.value = 0;
-    progress.value = withTiming(1, { duration, easing: Easing.out(Easing.poly(4)) });
-  }, [value, active, duration, progress, target]);
-
-  const animated = useAnimatedProps(() => ({
-    text: `${symbol}${groupDigits(target.value * progress.value, indian)}`,
-    defaultValue: `${symbol}${groupDigits(target.value * progress.value, indian)}`,
-  })) as never;
-
+  const { color } = useTheme();
+  const symbol = symbolFor(currency);
+  const indian = currency === 'INR';
+  const size = fitAmount(`${symbol}${groupDigits(value, indian)}`, width, most);
   return (
-    <AnimatedTextInput
-      // A number wearing a TextInput, because that is the only node whose
-      // contents can be written from the UI thread. Everything below exists to
-      // stop it behaving like an input: without them Android lets you long-press
-      // the headline figure and offers to cut and paste it.
-      editable={false}
-      selectTextOnFocus={false}
-      contextMenuHidden
-      caretHidden
-      focusable={false}
-      showSoftInputOnFocus={false}
-      pointerEvents="none"
-      underlineColorAndroid="transparent"
-      style={[countStyles.base, style]}
-      animatedProps={animated}
-      testID={testID}
-      accessibilityRole="text"
+    <CountUp
+      value={value}
+      symbol={symbol}
+      indian={indian}
+      style={[
+        styles.big,
+        { color: color.ink, width, fontSize: size, height: size * 1.16, letterSpacing: size * -0.055 },
+        center && styles.center,
+        style,
+      ]}
     />
   );
 }
 
-const countStyles = StyleSheet.create({
-  base: { padding: 0, margin: 0, includeFontPadding: false, textAlignVertical: 'center' },
-});
-
-// ----------------------------------------------------------------- ambient --
-
-/** A slow breath, for anything with a deadline or an unread state attached. */
-export function Pulse({
-  children,
-  active = true,
-  amount = 0.045,
-}: {
-  children: React.ReactNode;
-  active?: boolean;
-  amount?: number;
-}) {
-  const beat = useSharedValue(0);
-
-  useEffect(() => {
-    beat.value = active
-      ? withRepeat(withTiming(1, { duration: 1400, easing: Easing.inOut(Easing.quad) }), -1, true)
-      : 0;
-  }, [active, beat]);
-
-  const style = useAnimatedStyle(() => ({
-    transform: [{ scale: 1 + beat.value * amount }],
-  }));
-
-  return <Animated.View style={style}>{children}</Animated.View>;
-}
-
 /**
- * Loading placeholder.
+ * An amount that counts to its new value.
  *
- * A sweep of light across a neutral block, which reads as "this is arriving"
- * where a spinner reads as "this is stuck". Sized by the caller so the skeleton
- * matches the shape of whatever replaces it — the layout should not jump when
- * the real content lands.
+ * Drawn in a text field because that is the one native view whose text can
+ * change without going through React. It starts from the last amount shown, so
+ * adding a payment nudges the total instead of replaying it from zero.
  */
-export function Skeleton({
-  width,
-  height,
-  radius = theme.radius.md,
-  style,
+export function CountUp({
+  value, symbol, indian, style,
 }: {
-  width: number | `${number}%`;
-  height: number;
-  radius?: number;
-  style?: ViewStyle;
+  value: number;
+  symbol: string;
+  indian: boolean;
+  style?: StyleProp<TextStyle>;
 }) {
-  const sweep = useSharedValue(0);
+  const shown = useSharedValue(0);
 
   useEffect(() => {
-    sweep.value = withRepeat(
-      withSequence(
-        withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.quad) }),
-        withTiming(0, { duration: 0 }),
-      ),
-      -1,
-    );
-  }, [sweep]);
+    shown.value = withTiming(value, { duration: motion.draw, easing: Easing.out(Easing.poly(4)) });
+  }, [value, shown]);
 
-  const shine = useAnimatedStyle(() => ({
-    opacity: interpolate(sweep.value, [0, 0.5, 1], [0, 0.55, 0], Extrapolation.CLAMP),
-    transform: [{ translateX: interpolate(sweep.value, [0, 1], [-90, 90]) }],
-  }));
+  const props = useAnimatedProps(() => {
+    const text = `${symbol}${groupDigits(shown.value, indian)}`;
+    return { text, defaultValue: text } as object;
+  });
 
   return (
-    <View
-      style={[
-        { width, height, borderRadius: radius, backgroundColor: theme.color.surfaceSecondary, overflow: 'hidden' },
-        style,
-      ]}
-    >
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: '#FFFFFF' }, shine]} />
-    </View>
-  );
-}
-
-/**
- * A bar that grows to `fraction` of its track.
- *
- * Used everywhere a proportion is shown, so that proportions all animate the
- * same way whether they are a category share or a trial countdown.
- */
-export function Meter({
-  fraction,
-  color,
-  height = 8,
-  delay = 0,
-  track = 'rgba(19,21,24,0.07)',
-}: {
-  fraction: number;
-  color: string;
-  height?: number;
-  delay?: number;
-  track?: string;
-}) {
-  const grow = useSharedValue(0);
-
-  useEffect(() => {
-    grow.value = withDelay(delay, withSpring(1, theme.motion.travel));
-  }, [grow, delay, fraction]);
-
-  const fill = useAnimatedStyle(() => ({
-    width: `${Math.max(0, Math.min(1, fraction)) * grow.value * 100}%`,
-  }));
-
-  return (
-    <View style={{ height, borderRadius: height / 2, backgroundColor: track, overflow: 'hidden' }}>
-      <Animated.View
-        style={[{ height: '100%', borderRadius: height / 2, backgroundColor: color }, fill]}
+    <View accessible accessibilityRole="text" accessibilityLabel={`${symbol}${groupDigits(value, indian)}`}>
+      <AnimatedInput
+        editable={false}
+        focusable={false}
+        caretHidden
+        contextMenuHidden
+        pointerEvents="none"
+        importantForAccessibility="no"
+        underlineColorAndroid="transparent"
+        allowFontScaling={false}
+        animatedProps={props}
+        style={[styles.count, style]}
       />
     </View>
   );
 }
 
-/**
- * Collapses a header as the page scrolls.
- *
- * Returns the style rather than a component so the caller keeps control of what
- * shrinks — usually a title that fades while a compact one fades in behind it.
- */
-export function useCollapsingHeader(scrollY: SharedValue<number>, range = 90) {
-  const big = useAnimatedStyle(() => ({
-    opacity: interpolate(scrollY.value, [0, range * 0.7], [1, 0], Extrapolation.CLAMP),
-    transform: [
-      { translateY: interpolate(scrollY.value, [0, range], [0, -18], Extrapolation.CLAMP) },
-      { scale: interpolate(scrollY.value, [0, range], [1, 0.94], Extrapolation.CLAMP) },
-    ],
-  }));
+/** A grey block in the shape of what is still loading. */
+export function Skeleton({ height, width = '100%', round = radius.md, style }: {
+  height: number;
+  width?: ViewStyle['width'];
+  round?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const { color } = useTheme();
+  const glow = useSharedValue(1);
 
-  const compact = useAnimatedStyle(() => ({
-    opacity: interpolate(scrollY.value, [range * 0.55, range], [0, 1], Extrapolation.CLAMP),
-    transform: [
-      { translateY: interpolate(scrollY.value, [range * 0.55, range], [10, 0], Extrapolation.CLAMP) },
-    ],
-  }));
+  useEffect(() => {
+    glow.value = withRepeat(withTiming(0.45, { duration: 800 }), -1, true);
+  }, [glow]);
 
-  return { big, compact };
+  const pulse = useAnimatedStyle(() => ({ opacity: glow.value }));
+  return (
+    <Animated.View
+      style={[{ height, width, borderRadius: round, backgroundColor: color.sunken }, style, pulse]}
+    />
+  );
 }
+
+const styles = StyleSheet.create({
+  disabled: { opacity: 0.45 },
+  big: { fontWeight: '800' },
+  center: { textAlign: 'center' },
+  count: { padding: 0, margin: 0, includeFontPadding: false, fontFamily: FONT },
+});

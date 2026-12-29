@@ -1,49 +1,16 @@
 /**
- * What a user has paid for, and what that unlocks.
+ * What Pro is, who has it, and what it unlocks.
  *
- * One subscription, two base plans:
- *
- *   monthly — the audit, month to month
- *   yearly  — the same thing, cheaper per month
- *
- * Both grant exactly the same access: every finding in the savings audit, in
- * full. Nothing else is paid. Connecting Gmail, scanning it and importing what
- * it finds are all free — charging for the step that fills the app with data is
- * charging someone to set the app up, and the scan is also the half that has to
- * work before anyone would believe the other.
- *
- * So the audit is the only thing sold, and it is sold against a number the user
- * can already see: revealAudit gives one finding away and states the total value
- * of the rest. There is no cheaper tier and no separate scan unlock.
- *
- * This file used to argue the opposite — that charging a monthly fee for an app
- * about monthly fees is a joke reviewers make first. That objection is real and
- * the copy in paywall.tsx answers it head on rather than hoping nobody notices:
- * the pitch is that the subscription pays for itself out of the ones it cancels,
- * and the audit total on the sheet is the evidence. If that stops being true for
- * a given user, they should cancel, and the app should not make that hard.
- *
- * ------------------------------------------------------------------- expiry --
- *
- * The one structural difference from the one-time model this replaces: access
- * now ends. Every other part of the old billing path was union-only — the cache
- * merged, the server granted, and nothing anywhere could take access away. That
- * was correct for a lifetime unlock and is a bug for a subscription: one ₹59
- * month, cancelled, would have granted the audit forever.
- *
- * So an entitlement is a deadline, not a boolean, and every read of it is a
- * comparison against the clock. See `isActive`.
- *
- * Prices appear nowhere in this file, deliberately. The store is the authority
- * on what something costs — it knows the user's country, their currency, and
- * whatever offer is running. Hardcoding "₹59" here means shipping a lie the
- * first time any of those change. See billing.ts.
- *
- * Pure module: no React, no storage, no network, so the rules that decide what
- * a user can see are testable on their own.
+ * One subscription with two base plans, monthly and yearly, that unlock the
+ * same things. Access is a date rather than a yes or no, because a subscription
+ * ends. Prices never appear here: the store knows them and they change.
  */
 
 import type { Saving, SavingKind } from './savings';
+
+/** Months of history a report can go back. */
+export const FREE_MONTHS = 6;
+export const PRO_MONTHS = 12;
 
 /**
  * The Play subscription product ID.
@@ -133,11 +100,11 @@ export function revealAudit(savings: readonly Saving[], pro: boolean): Reveal[] 
 
   const cheapestOf = (list: readonly Saving[]): Saving | undefined =>
     list.reduce<Saving | undefined>(
-      (best, s) => (best === undefined || s.annualSaving < best.annualSaving ? s : best),
+      (best, s) => (best === undefined || s.annual < best.annual ? s : best),
       undefined,
     );
 
-  const certain = savings.filter((s) => s.confidence === 'certain');
+  const certain = savings.filter((s) => s.certain);
   const free = cheapestOf(certain.length > 0 ? certain : savings);
 
   return savings.map((saving) => ({ saving, locked: saving.id !== free?.id }));
@@ -145,28 +112,14 @@ export function revealAudit(savings: readonly Saving[], pro: boolean): Reveal[] 
 
 /** Money the user can see the shape of but not yet act on. */
 export function lockedValue(reveals: readonly Reveal[]): number {
-  return reveals.reduce((sum, r) => sum + (r.locked ? r.saving.annualSaving : 0), 0);
+  return reveals.reduce((sum, r) => sum + (r.locked ? r.saving.annual : 0), 0);
 }
 
-export function lockedCount(reveals: readonly Reveal[]): number {
-  return reveals.filter((r) => r.locked).length;
-}
-
-/**
- * What a locked card says instead of the real headline.
- *
- * The amount stays visible and the identity does not. Knowing "₹1,389 a year is
- * sitting in a subscription your phone plan already pays for" and not knowing
- * which one is a specific, checkable itch. "Unlock 4 more insights" is not — it
- * could mean anything, including nothing, and users have learned it usually
- * means nothing.
- */
+/** What a locked finding says: enough to know what it is, not which one. */
 export const LOCKED_LABEL: Record<SavingKind, string> = {
-  'annual-switch': 'One of these has a cheaper annual plan',
-  bundled: 'Something you already pay for twice',
-  overlap: 'Two services doing the same job',
-  'trial-converting': 'A free trial about to start charging',
-  'price-rise': 'One of these quietly put its price up',
-  dormant: 'You have stopped using one of these',
-  unused: 'One you told us you no longer use',
+  trial: 'A free trial is about to cost you',
+  unused: 'You pay for something you stopped using',
+  'price-rise': 'Something raised its price',
+  paused: 'Something paused may still be charging',
+  overlap: 'You pay twice for a similar thing',
 };

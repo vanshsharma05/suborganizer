@@ -14,7 +14,7 @@
  * `a4f9c2e1b8@privaterelay.appleid.com`, which is a real deliverable address and
  * a perfectly bad thing to call somebody. Every fallback in this app derives a
  * display name from the part before the `@`, which for a relay address is hex.
- * Without `isMachineAddress` the dashboard greets people as `a4f9c2e1b8`.
+ * Without `isMachineAddress` Home greets people as `a4f9c2e1b8`.
  *
  * Kept apart from the native module so both can be tested, since the flow itself
  * needs a real Apple ID on a real iPhone and cannot be.
@@ -28,9 +28,6 @@ export type AppleName = {
   nickname?: string | null;
 } | null;
 
-/** Apple's relay domain, issued by "Hide My Email". */
-const RELAY_DOMAIN = '@privaterelay.appleid.com';
-
 /** What we call somebody when we have nothing better. Matches fetchProfile. */
 export const FALLBACK_NAME = 'there';
 
@@ -42,7 +39,7 @@ function clean(part: string | null | undefined): string {
  * A display name from Apple's parts, or null if there is nothing usable.
  *
  * Middle names are dropped on purpose. Apple returns them and almost nobody
- * wants to be greeted with one, and the greeting on the dashboard is the only
+ * wants to be greeted with one, and the greeting on Home is the only
  * place this is ever shown.
  *
  * The nickname is a last resort rather than a preference: Apple populates it
@@ -58,11 +55,6 @@ export function fullNameFrom(name: AppleName): string | null {
   if (joined) return joined;
 
   return clean(name.nickname) || null;
-}
-
-/** Whether this address was minted by "Hide My Email" rather than chosen. */
-export function isRelayAddress(email: string | null | undefined): boolean {
-  return clean(email).toLowerCase().endsWith(RELAY_DOMAIN);
 }
 
 /**
@@ -116,7 +108,7 @@ export function greetingName(opts: {
  * and sign in with Apple again, and Apple still counts it as an authorization it
  * has already made. No name comes back, and the new profile is stuck with
  * whatever the address gives it until the user edits it. Forgetting an app under
- * Settings → Apple ID → Sign in with Apple is the only thing that resets it, and
+ * Settings, Apple ID, Sign in with Apple is the only thing that resets it, and
  * that is Apple's to offer, not ours.
  */
 export function nameToStore(

@@ -1,23 +1,9 @@
 /**
- * Where to actually cancel a subscription.
+ * Where to actually stop a payment.
  *
- * The app is already good at telling people what to drop, and gives them no way
- * to do it — they still have to go hunting through account settings, which is
- * where the intent dies. Around six in ten people keep paying for something
- * they have decided against, specifically because cancelling is work.
- *
- * Two deliberate choices:
- *
- * A `url` is only present where the destination is stable and well known.
- * Guessing a plausible-looking settings URL is worse than no link: a 404 costs
- * the user the trust that made them tap it. Everything else gets written steps
- * instead.
- *
- * `Play first` leads the generic advice because on Android most in-app
- * subscriptions are billed by Google, not the merchant. Cancelling on the
- * merchant's own site does nothing to a Play-billed subscription, and this is
- * the single most common reason someone believes they cancelled and gets charged
- * anyway.
+ * Deciding to cancel is easy and finding the page is not, which is why people
+ * keep paying. A link is given only where the page is known and stable; a dead
+ * link costs more trust than written steps do.
  */
 
 import type { Subscription } from './api';
@@ -35,8 +21,7 @@ export type CancelGuide = {
 };
 
 /**
- * Keyed on the registrable domain already stored on each subscription, so the
- * Gmail scan and manual entry both resolve through the same key.
+ * Keyed on the domain stored with each subscription.
  */
 const GUIDES: Record<string, CancelGuide> = {
   'netflix.com': {
@@ -150,31 +135,19 @@ const GUIDES: Record<string, CancelGuide> = {
   },
 };
 
-const FALLBACK: CancelGuide = {
-  url: PLAY_SUBSCRIPTIONS,
-  steps:
-    'Check Google Play first — most subscriptions bought inside an Android app are billed by Google, and cancelling on the merchant’s own site will not stop those charges. If it is not listed there, sign in on the merchant’s website and look under Account, Billing or Plan.',
-  generic: true,
-};
-
-/**
- * How to cancel this subscription. Always returns something: an unknown
- * merchant gets the Play-first fallback, which is right more often than not on
- * Android.
- */
-export function cancelGuideFor(sub: Pick<Subscription, 'domain'>): CancelGuide {
-  const domain = (sub.domain ?? '').trim().toLowerCase();
-  if (!domain) return FALLBACK;
-
-  const exact = GUIDES[domain];
-  if (exact) return exact;
-
-  // "billing.netflix.com" and the like — match on the registrable part.
-  const match = Object.keys(GUIDES).find((d) => domain === d || domain.endsWith(`.${d}`));
-  return match ? GUIDES[match] : FALLBACK;
+function fallbackFor(os: string): CancelGuide {
+  const apple = os === 'ios';
+  return {
+    url: apple ? APPLE_SUBSCRIPTIONS : PLAY_SUBSCRIPTIONS,
+    steps: `If you signed up inside an app, ${apple ? 'the App Store' : 'Google Play'} takes the payment and that is the only place to stop it. Otherwise sign in on their website or call them. If you pay by UPI, also remove the AutoPay mandate in your UPI app.`,
+    generic: true,
+  };
 }
 
-/** True when we have merchant-specific guidance rather than the fallback. */
-export function hasCancelGuide(sub: Pick<Subscription, 'domain'>): boolean {
-  return !cancelGuideFor(sub).generic;
+/** How to cancel this. Always has an answer, even for a company we do not know. */
+export function cancelGuideFor(sub: Pick<Subscription, 'domain'>, os: string): CancelGuide {
+  const domain = (sub.domain ?? '').trim().toLowerCase();
+  // "billing.netflix.com" is still Netflix.
+  const known = Object.keys(GUIDES).find((d) => domain === d || domain.endsWith(`.${d}`));
+  return known ? GUIDES[known] : fallbackFor(os);
 }

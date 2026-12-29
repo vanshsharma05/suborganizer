@@ -8,19 +8,8 @@ import * as WebBrowser from 'expo-web-browser';
 import { describeAppleError, greetingName, nameToStore, wasCancelled } from './apple';
 import { purgeSessionData } from './session-data';
 import { describeError, supabase } from './supabase';
-import { disconnectGmail } from './gmail/auth';
-import { invalidateReminderCache } from './notifications';
-import {
-  deriveReminders,
-  fetchProfile,
-  listPriceChanges,
-  listSubscriptions,
-  PriceChange,
-  ReminderItem,
-  setDisplayName,
-  Subscription,
-  User,
-} from './api';
+import { clearReminders } from './notifications';
+import { fetchProfile, setDisplayName, type User } from './api';
 
 /**
  * The URL scheme this build actually owns.
@@ -68,17 +57,6 @@ type AuthCtx = {
   updatePassword: (password: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
-  subs: Subscription[];
-  refreshSubs: () => Promise<void>;
-  /** Why the subscription list could not be loaded, or null. */
-  subsError: string | null;
-  /** True until the first fetch settles. Distinct from an empty list. */
-  subsLoading: boolean;
-  reminders: ReminderItem[];
-  refreshReminders: () => Promise<void>;
-  priceChanges: PriceChange[];
-  refreshPriceChanges: () => Promise<void>;
-  setPro: (v: boolean) => void;
 };
 
 const Ctx = createContext<AuthCtx | null>(null);
@@ -87,7 +65,7 @@ const Ctx = createContext<AuthCtx | null>(null);
  * A usable `User` built from the session alone — no request required.
  *
  * The access token already carries the id, the email and the name we set at
- * signup, which is everything the dashboard needs to render its greeting and
+ * signup, which is everything Home needs to render its greeting and
  * everything the router needs to decide where to send someone. Deriving it here
  * is what lets first paint happen without waiting on the network; `fetchProfile`
  * then fills in the stored preferences when it comes back.
@@ -154,24 +132,9 @@ async function nativeGoogleIdToken(): Promise<string | null | 'cancelled'> {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [subs, setSubs] = useState<Subscription[]>([]);
-  const [subsError, setSubsError] = useState<string | null>(null);
-  /**
-   * True until the first list has come back, however it came back.
-   *
-   * Three states look identical without this — still loading, loaded and empty,
-   * and failed — and only one of them should show "you have no subscriptions".
-   * `subsError` already separated the third; this separates the first.
-   */
-  const [subsLoading, setSubsLoading] = useState(true);
-  const [priceChanges, setPriceChanges] = useState<PriceChange[]>([]);
 
   /** Id whose data is already being pulled, so repeat auth events don't refetch. */
   const hydratedFor = useRef<string | null>(null);
-
-  // Reminders are a pure function of the subscription list, so deriving them
-  // keeps the two from ever drifting out of sync.
-  const reminders = useMemo(() => deriveReminders(subs), [subs]);
 
   const refreshUser = useCallback(async () => {
     try {
@@ -185,44 +148,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshSubs = useCallback(async () => {
-    try {
-      setSubs(await listSubscriptions());
-      setSubsError(null);
-    } catch (e) {
-      // Keep whatever is already on screen, but record why it is stale. An
-      // empty list and a failed load look identical otherwise, and for this app
-      // "you have no subscriptions" is the more alarming of the two to show
-      // someone when it is not true.
-      setSubsError(describeError(e, 'Could not load your subscriptions.'));
-    } finally {
-      // In `finally`, so a failed first load stops claiming to be loading. The
-      // error banner takes over from there.
-      setSubsLoading(false);
-    }
-  }, []);
-
-  // Kept for API compatibility with the screens; reminders recompute themselves
-  // whenever subs change, so this just re-pulls the source data.
-  const refreshReminders = useCallback(async () => {
-    await refreshSubs();
-  }, [refreshSubs]);
-
-  const refreshPriceChanges = useCallback(async () => {
-    try {
-      setPriceChanges(await listPriceChanges());
-    } catch {
-      // Same as subs: a failed pull should not blank what is on screen.
-    }
-  }, []);
-
   useEffect(() => {
     let active = true;
     let settled = false;
 
     /**
-     * Clear the loading gate. Both app/index.tsx and app/(tabs)/_layout.tsx
-     * render a spinner until this happens, so it must not depend on any request
+     * Clear the loading gate. The launch screen stays up until this happens, so it must not depend on any request
      * completing — see BOOT_TIMEOUT_MS.
      */
     const settle = (): void => {
@@ -244,10 +175,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!sessionUser) {
         hydratedFor.current = null;
         setUser(null);
-        setSubs([]);
-        setSubsLoading(true);
-        setSubsError(null);
-        setPriceChanges([]);
         settle();
         return;
       }
@@ -262,10 +189,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (event === 'TOKEN_REFRESHED' && hydratedFor.current === sessionUser.id) return;
       hydratedFor.current = sessionUser.id;
 
-      // Unawaited: the app is already usable, and these only fill it in.
+      // Unawaited: the app is already usable, and this only fills it in.
       void refreshUser();
-      void refreshSubs();
-      void refreshPriceChanges();
     });
 
     return () => {
@@ -273,7 +198,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearTimeout(watchdog);
       sub.subscription.unsubscribe();
     };
-  }, [refreshUser, refreshSubs, refreshPriceChanges]);
+  }, [refreshUser]);
 
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({
@@ -482,50 +407,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    // Drop the Gmail grant too — leaving a token that can read someone's inbox
-    // on a signed-out device is not a trade worth making for convenience.
-    await disconnectGmail().catch(() => {});
     await supabase.auth.signOut().catch(() => {
       // Already invalid server-side, or offline. The local state below is what
       // decides what the user sees, so a failure here must not strand them
       // signed in on a screen they asked to leave.
     });
-    // Their answers, their dismissed findings, and the cached entitlements.
-    // The Gmail grant is already gone above — revoked, not just deleted — but
-    // none of this was, so on a shared device the next person inherited a
-    // usage log they never filled in and unlocks they never bought.
-    await purgeSessionData();
+    // What they wrote down and what they paid for must not greet the next
+    // person to sign in on this phone.
+    await Promise.all([purgeSessionData(), clearReminders()]);
     hydratedFor.current = null;
-    // The reminder scheduler skips work when the subscription list looks
-    // unchanged. That cache is module-level and would otherwise outlive the
-    // session, so the next person to sign in on this device could be handed the
-    // previous one's reminders.
-    invalidateReminderCache();
     setUser(null);
-    setSubs([]);
-    setSubsError(null);
-    setSubsLoading(true);
-    setPriceChanges([]);
   }, []);
 
-  const setPro = useCallback((v: boolean) => {
-    setUser((u) => (u ? { ...u, is_pro: v } : u));
-  }, []);
-
-  /*
-   * Memoised, because this object is what every screen in the app subscribes to.
-   *
-   * It used to be an inline literal, so a new one was built on every render of
-   * this provider — and the provider re-renders on every setUser, setSubs,
-   * setPriceChanges, setSubsError and setSubsLoading. A context value that
-   * changes identity re-renders every consumer whether or not the field they
-   * read changed, so applying twenty subscriptions from a Gmail scan re-rendered
-   * the entire tree twenty times over, and the `reminders` useMemo above was
-   * defeated by the object carrying it.
-   *
-   * The handlers are useCallback for the same reason: one unstable function in
-   * here would undo the memo on its own.
-   */
+  // Memoised: every screen reads this, and a new object would redraw them all.
   const value = useMemo(
     () => ({
       user,
@@ -538,21 +432,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       updatePassword,
       logout,
       refreshUser,
-      subs,
-      refreshSubs,
-      subsError,
-      subsLoading,
-      reminders,
-      refreshReminders,
-      priceChanges,
-      refreshPriceChanges,
-      setPro,
     }),
     [
-      user, loading, subs, subsError, subsLoading, reminders, priceChanges,
-      signInWithEmail, signUpWithEmail, signInWithGoogle, signInWithApple,
-      resetPassword, updatePassword, logout, refreshUser, refreshSubs,
-      refreshReminders, refreshPriceChanges, setPro,
+      user, loading, signInWithEmail, signUpWithEmail, signInWithGoogle, signInWithApple,
+      resetPassword, updatePassword, logout, refreshUser,
     ],
   );
 
