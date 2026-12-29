@@ -34,6 +34,7 @@ export function MonthSwitch({ month, onChange, onLocked }: {
   return (
     <View style={s.row}>
       <IconButton
+        quick
         icon="chevron-back"
         label="Month before"
         disabled={atStart && unlocked}
@@ -42,6 +43,7 @@ export function MonthSwitch({ month, onChange, onLocked }: {
       />
       <Text kind="strong" center style={s.name} accessibilityLiveRegion="polite">{monthName(month, today)}</Text>
       <IconButton
+        quick
         icon="chevron-forward"
         label="Month after"
         disabled={atEnd}

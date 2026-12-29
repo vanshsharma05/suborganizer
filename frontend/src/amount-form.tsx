@@ -69,7 +69,7 @@ export function AmountForm({ title, right, typed, onType, unit, problem, saveLab
 }
 
 /** Nudges its content each time `on` changes, so every key is felt. */
-export function Popping({ on, children }: { on: string; children: React.ReactNode }) {
+function Popping({ on, children }: { on: string; children: React.ReactNode }) {
   const pop = useSharedValue(1);
   useEffect(() => {
     if (on) pop.value = withSequence(withTiming(1.035, { duration: 60 }), withSpring(1, motion.press));

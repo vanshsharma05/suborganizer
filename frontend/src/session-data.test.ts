@@ -14,8 +14,9 @@ import { KEPT_ON_SIGN_OUT, PURGED_ON_SIGN_OUT, purgeSessionData, returnGmailAcce
 
 /** Written by hand, so a new key makes someone decide what sign-out does to it. */
 const EVERY_KEY = [
-  'billing.devSub.v1', 'billing.sub.v1', 'fx.usdinr.v1', 'ledger.snapshot.v1', 'pdf.free.v1',
+  'app.lock.v1', 'billing.devSub.v1', 'billing.sub.v1', 'fx.usdinr.v1', 'ledger.snapshot.v2', 'pdf.free.v1',
   'savings.dismissed.v1', 'theme.choice.v1', 'usage.answers.v1',
+  'welcome.done.v1',
 ];
 
 beforeEach(() => vi.clearAllMocks());

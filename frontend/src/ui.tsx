@@ -6,7 +6,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, Pressable, RefreshControl, ScrollView, StyleSheet,
+  ActivityIndicator, KeyboardAvoidingView, Modal, RefreshControl, ScrollView, StyleSheet,
   TextInput, View, type RefreshControlProps, type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -17,8 +17,10 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import { categoryOf } from './categories';
 import { feel } from './feel';
+import { Dawn } from './glow';
 import { personKey } from './loans';
-import { Press } from './motion';
+import { useLocked } from './locked';
+import { Press, Shade } from './motion';
 import { serviceNamed } from './services';
 import { FONT, MAX_FONT_SCALE, Text } from './text';
 import { GRADIENTS, GUTTER, motion, NAV, radius, themed, useTheme } from './theme';
@@ -56,10 +58,12 @@ export function useNavSpace(): number {
 }
 
 /** A page that scrolls, with the same margins as every other page. */
-export function Screen({ children, header, footer, tab = false, onRefresh }: {
+export function Screen({ children, header, hero, footer, tab = false, onRefresh }: {
   children: React.ReactNode;
   /** Stays put while the rest scrolls. A tab has none and starts under the clock. */
   header?: React.ReactNode;
+  /** The main number of a tab, in the light that fills its top from edge to edge. */
+  hero?: React.ReactNode;
   /** Pinned to the bottom, above the keyboard. */
   footer?: React.ReactNode;
   /** Has the floating bar at the bottom. */
@@ -72,16 +76,22 @@ export function Screen({ children, header, footer, tab = false, onRefresh }: {
   const pull = usePull(onRefresh);
 
   return (
-    <View style={[s.page, !header && { paddingTop: insets.top }]}>
+    <View style={[s.page, !header && !hero && { paddingTop: insets.top }]}>
       {header}
       <KeyboardAvoidingView behavior="padding" style={s.fill}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={[s.pageBody, { paddingBottom: (tab ? navSpace : footer ? 0 : insets.bottom) + 28 }]}
-          refreshControl={onRefresh && <RefreshControl {...pull} />}
+          contentContainerStyle={{ paddingBottom: (tab ? navSpace : footer ? 0 : insets.bottom) + 28 }}
+          refreshControl={onRefresh && <RefreshControl {...pull} progressViewOffset={hero ? insets.top : 0} />}
         >
-          {children}
+          {hero && (
+            <View style={[s.hero, { paddingTop: insets.top + 12 }]}>
+              <Dawn style={s.heroLight} />
+              {hero}
+            </View>
+          )}
+          <View style={s.pageBody}>{children}</View>
         </ScrollView>
         {footer && <View style={[s.footer, { paddingBottom: insets.bottom + 12 }]}>{footer}</View>}
       </KeyboardAvoidingView>
@@ -182,25 +192,27 @@ export function Button({ label, onPress, look = 'filled', icon, busy, disabled, 
       ) : (
         <>
           {icon && <Ionicons name={icon} size={20} color={ink} />}
-          <Text kind="strong" numberOfLines={1} style={[s.shrink, { color: ink }]}>{label}</Text>
+          <Text kind="strong" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[s.shrink, { color: ink }]}>{label}</Text>
         </>
       )}
     </Press>
   );
 }
 
-export function IconButton({ icon, label, onPress, tone = 'ink', disabled, testID }: {
+export function IconButton({ icon, label, onPress, tone = 'ink', disabled, quick, testID }: {
   icon: Icon;
   label: string;
   onPress: () => void;
   tone?: 'ink' | 'bad';
   disabled?: boolean;
+  /** For stepping through months, where fast taps are meant. */
+  quick?: boolean;
   testID?: string;
 }) {
   const s = useStyles();
   const { color } = useTheme();
   return (
-    <Press onPress={onPress} scale={0.9} label={label} disabled={disabled} style={s.iconButton} testID={testID}>
+    <Press onPress={onPress} scale={0.9} label={label} disabled={disabled} quick={quick} style={s.iconButton} testID={testID}>
       <Ionicons name={icon} size={22} color={color[tone]} />
     </Press>
   );
@@ -311,20 +323,23 @@ export function Card({ children, style }: { children: React.ReactNode; style?: S
 }
 
 /** One line of a list: picture, name and detail, something on the right. */
-export function Row({ lead, title, detail, detailTone = 'muted', right, onPress, last, testID }: {
+export function Row({ lead, title, detail, detailTone = 'muted', right, action, onPress, last, testID }: {
   lead?: React.ReactNode;
   title: string;
   detail?: string;
   detailTone?: 'muted' | 'accent' | 'good' | 'warn' | 'bad';
   right?: React.ReactNode;
+  /** A button of its own at the end of the line, beside what `onPress` opens. */
+  action?: React.ReactNode;
   onPress?: () => void;
   /** Leaves out the line underneath. */
   last?: boolean;
   testID?: string;
 }) {
   const s = useStyles();
+  const line = !last && s.rowLine;
   const body = (
-    <View style={[s.row, !last && s.rowLine]}>
+    <View style={[s.row, !action && line]}>
       {lead}
       <View style={s.fill}>
         <Text kind="strong" numberOfLines={1}>{title}</Text>
@@ -335,8 +350,8 @@ export function Row({ lead, title, detail, detailTone = 'muted', right, onPress,
       {right}
     </View>
   );
-  if (!onPress) return body;
-  return <Press onPress={onPress} scale={0.985} testID={testID}>{body}</Press>;
+  const main = onPress ? <Press onPress={onPress} scale={0.985} style={action ? s.fill : undefined} testID={testID}>{body}</Press> : body;
+  return action ? <View style={[s.rowAction, line]}>{main}{action}</View> : main;
 }
 
 /** A person's first letter. The same friend always has the same colour. */
@@ -356,14 +371,13 @@ export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
   );
 }
 
-/** The category's icon on its own colour. */
+/** The category's icon on a pale circle of its own colour. */
 export function CategoryIcon({ category, icon, size = 44 }: { category: string; icon?: Icon; size?: number }) {
-  const { dark } = useTheme();
+  const { dark, color } = useTheme();
   const c = categoryOf(category);
-  const hue = dark ? c.dark : c.light;
   return (
-    <View style={[styles.tile, { width: size, height: size, borderRadius: size / 2, backgroundColor: `${hue}26` }]}>
-      <Ionicons name={icon ?? c.icon} size={size * 0.48} color={hue} />
+    <View style={[styles.tile, { width: size, height: size, borderRadius: size / 2, backgroundColor: dark ? `${c.dark}59` : `${c.light}4D` }]}>
+      <Ionicons name={icon ?? c.icon} size={size * 0.48} color={color.ink} />
     </View>
   );
 }
@@ -378,15 +392,23 @@ export function BrandIcon({ name, domain, category, size = 44 }: {
   const { color } = useTheme();
   // Remembers which domain failed, so a reused row tries again for a new one.
   const [failed, setFailed] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<string | null>(null);
   if (!domain || failed === domain) return <CategoryIcon category={category} icon={serviceNamed(name)?.icon} size={size} />;
   return (
     <View style={[styles.tile, styles.brand, { width: size, height: size, borderRadius: size / 2, borderColor: color.line }]}>
+      {loaded !== domain && (
+        // Only a slow connection gets to see the letter.
+        <Animated.View entering={FadeIn.delay(500)} style={styles.letter}>
+          <Text kind="strong" maxFontSizeMultiplier={1} style={{ color: '#5B5868', fontSize: size * 0.4, lineHeight: size * 0.5 }}>{name[0]}</Text>
+        </Animated.View>
+      )}
       <Image
         source={`https://www.google.com/s2/favicons?domain=${domain}&sz=128`}
         style={{ width: size * 0.54, height: size * 0.54 }}
         contentFit="contain"
         cachePolicy="memory-disk"
         recyclingKey={domain}
+        onLoad={() => setLoaded(domain)}
         onError={() => setFailed(domain)}
       />
     </View>
@@ -532,6 +554,7 @@ export function Sheet({ open, onClose, title, children }: {
 }) {
   const s = useStyles();
   const insets = useSafeAreaInsets();
+  const locked = useLocked();
   /** Still true while the sheet slides away. */
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
@@ -576,10 +599,10 @@ export function Sheet({ open, onClose, title, children }: {
   }));
 
   return (
-    <Modal visible={mounted} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
+    <Modal visible={mounted && !locked} transparent animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent>
       <GestureHandlerRootView style={s.fill}>
         <Animated.View style={[s.scrim, shade]}>
-          <Pressable style={s.fill} onPress={onClose} accessibilityLabel="Close" accessibilityRole="button" />
+          <Shade onPress={onClose} />
         </Animated.View>
         <KeyboardAvoidingView behavior="padding" style={s.sheetWrap} pointerEvents="box-none">
           <Animated.View
@@ -616,6 +639,7 @@ export function Sheet({ open, onClose, title, children }: {
 const styles = StyleSheet.create({
   tile: { alignItems: 'center', justifyContent: 'center' },
   brand: { backgroundColor: '#FFFFFF', borderWidth: 1 },
+  letter: { position: 'absolute' },
   glow: { ...StyleSheet.absoluteFillObject, borderRadius: radius.pill },
 });
 
@@ -625,6 +649,8 @@ const useStyles = themed((t) => ({
   underline: { textDecorationLine: 'underline' },
 
   page: { flex: 1, backgroundColor: t.color.page },
+  hero: { paddingHorizontal: GUTTER, paddingBottom: 20, marginBottom: 6 },
+  heroLight: { borderBottomLeftRadius: radius.xl, borderBottomRightRadius: radius.xl },
   pageBody: { paddingHorizontal: GUTTER, paddingTop: 8 },
   footer: { paddingHorizontal: GUTTER, paddingTop: 12, backgroundColor: t.color.page },
   header: {
@@ -640,7 +666,7 @@ const useStyles = themed((t) => ({
 
   button: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8,
-    minHeight: 58, paddingHorizontal: 20, borderRadius: radius.pill,
+    minHeight: 58, paddingHorizontal: 14, borderRadius: radius.pill,
   },
   iconButton: {
     width: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
@@ -665,6 +691,7 @@ const useStyles = themed((t) => ({
 
   card: { backgroundColor: t.color.card, borderRadius: radius.lg, padding: 18 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 68, paddingVertical: 11 },
+  rowAction: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   rowLine: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.color.line },
 
   empty: { alignItems: 'center', gap: 10, paddingVertical: 36, paddingHorizontal: 16 },

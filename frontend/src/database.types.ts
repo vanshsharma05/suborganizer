@@ -36,6 +36,8 @@ type SubscriptionRow = {
   trial_ends: string | null;
   /** The day of the month the merchant bills on. Null on the oldest rows. */
   anchor_day: number | null;
+  /** The day of the last instalment. Null when it goes on until cancelled. */
+  last_on: string | null;
   /** The name of a saved payment method; see src/payment-methods.ts. */
   payment_method: string | null;
   /** Set by a trigger when status leaves 'active', cleared when it returns. */
@@ -67,6 +69,12 @@ type ExpenseRow = {
   category: string;
   payment_method: string | null;
   for_work: boolean;
+  /** Moves money but is not counted as spending. */
+  excluded: boolean;
+  /** The day a bank counted it, when later. Decides which card bill it is on. */
+  posted_on: string | null;
+  /** The payment number on a screenshot, so it cannot be added twice. */
+  message_id: string | null;
   notes: string | null;
   created_at: string;
 };
@@ -88,7 +96,7 @@ type PaymentMethodRow = {
   id: string;
   user_id: string;
   label: string;
-  kind: 'cash' | 'upi' | 'card' | 'bank' | 'wallet';
+  kind: 'cash' | 'upi' | 'card' | 'bank' | 'wallet' | 'savings' | 'invested' | 'held';
   /** How much its owner said was in it, or null if they never have. */
   balance: number | null;
   /** When they said so. Set by a trigger. */
@@ -97,6 +105,13 @@ type PaymentMethodRow = {
   due_day: number | null;
   /** The bank a UPI app or debit card pays from. */
   bank_id: string | null;
+  /** On a card, the day its bill is made, its limit, and the last bill. */
+  statement_day: number | null;
+  credit_limit: number | null;
+  billed: number | null;
+  min_due: number | null;
+  /** What was put into an investment. */
+  cost: number | null;
   created_at: string;
 };
 
@@ -122,6 +137,10 @@ type LoanRow = {
   currency: string;
   given_on: string;
   due_on: string | null;
+  /** What it was for, such as a trip. */
+  note: string | null;
+  /** The day someone gave up on getting it back. */
+  closed_on: string | null;
   payment_method: string | null;
   created_at: string;
 };
@@ -146,8 +165,24 @@ type IncomeRow = {
   starts_on: string;
   repeats: 'once' | BillingCycle;
   ended_on: string | null;
+  /** False for money that may not come. */
+  sure: boolean;
+  excluded: boolean;
   payment_method: string | null;
   created_at: string;
+};
+
+/** One change or deletion. Written by a trigger, never by us. */
+type HistoryRow = {
+  id: number;
+  user_id: string;
+  item: string;
+  item_id: string;
+  action: 'changed' | 'deleted';
+  before: Record<string, unknown>;
+  after: Record<string, unknown> | null;
+  at: string;
+  undone_at: string | null;
 };
 
 export type Database = {
@@ -179,6 +214,7 @@ export type Database = {
           is_trial?: boolean;
           trial_ends?: string | null;
           anchor_day?: number | null;
+          last_on?: string | null;
           payment_method?: string | null;
           for_work?: boolean;
           created_at?: string;
@@ -199,6 +235,9 @@ export type Database = {
           category?: string;
           payment_method?: string | null;
           for_work?: boolean;
+          excluded?: boolean;
+          posted_on?: string | null;
+          message_id?: string | null;
           notes?: string | null;
           created_at?: string;
         };
@@ -224,24 +263,24 @@ export type Database = {
       payment_methods: {
         Row: PaymentMethodRow;
         Insert: Pick<PaymentMethodRow, 'user_id' | 'label' | 'kind'>;
-        Update: Partial<Pick<PaymentMethodRow, 'balance' | 'due_day' | 'bank_id'>>;
+        Update: Partial<Omit<PaymentMethodRow, 'id' | 'user_id' | 'label' | 'kind' | 'balance_at' | 'created_at'>>;
         Relationships: [];
       };
       transfers: {
         Row: TransferRow;
-        Insert: Omit<TransferRow, 'id' | 'created_at'>;
+        Insert: Omit<TransferRow, 'created_at'>;
         Update: never;
         Relationships: [];
       };
       loans: {
         Row: LoanRow;
-        Insert: Omit<LoanRow, 'id' | 'created_at'>;
+        Insert: Omit<LoanRow, 'created_at'>;
         Update: Partial<Omit<LoanRow, 'id' | 'user_id' | 'created_at'>>;
         Relationships: [];
       };
       loan_payments: {
         Row: LoanPaymentRow;
-        Insert: Omit<LoanPaymentRow, 'id' | 'created_at'>;
+        Insert: Omit<LoanPaymentRow, 'created_at'>;
         Update: never;
         Relationships: [
           {
@@ -255,10 +294,11 @@ export type Database = {
       };
       incomes: {
         Row: IncomeRow;
-        Insert: Omit<IncomeRow, 'id' | 'created_at'>;
+        Insert: Omit<IncomeRow, 'created_at'>;
         Update: Partial<Omit<IncomeRow, 'id' | 'user_id' | 'created_at'>>;
         Relationships: [];
       };
+      history: { Row: HistoryRow; Insert: never; Update: never; Relationships: [] };
       // Rows are written only by the trigger in schema.sql, so there is no
       // client-side insert or update shape to describe.
       price_changes: {
@@ -269,7 +309,10 @@ export type Database = {
       };
     };
     Views: Record<string, never>;
-    Functions: Record<string, never>;
+    Functions: {
+      delete_me: { Args: never; Returns: undefined };
+      undo_change: { Args: { p_id: number }; Returns: undefined };
+    };
     Enums: Record<string, never>;
     CompositeTypes: Record<string, never>;
   };

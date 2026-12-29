@@ -7,6 +7,7 @@ import type { Subscription } from '@/src/api';
 import { CancelSheet } from '@/src/cancel-sheet';
 import { monthlyCostOf } from '@/src/cycles';
 import { LOCKED_LABEL, type Reveal } from '@/src/entitlements';
+import { Panel } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
 import { BigAmount, Press } from '@/src/motion';
 import { Paywall } from '@/src/paywall';
@@ -19,7 +20,7 @@ export default function Savings() {
   const s = useStyles();
   const { color } = useTheme();
   const { width } = useWindowDimensions();
-  const { currency, money, setSubStatus } = useLedger();
+  const { currency, money, about, setSubStatus } = useLedger();
   const { total, tips, locked, kept, ask, answer, hide } = useSavings();
   const [paying, setPaying] = useState(false);
   const [cancelling, setCancelling] = useState<Subscription | null>(null);
@@ -43,11 +44,11 @@ export default function Savings() {
 
       {tips.length > 0 && (
         <>
-          <View style={s.total}>
-            <Text tone="soft">You could save</Text>
-            <BigAmount value={total} currency={currency} width={width - GUTTER * 2} most={64} center />
-            <Text tone="soft">a year</Text>
-          </View>
+          <Panel style={s.total}>
+            <Text kind="strong" tone="onPanel" center>You could save</Text>
+            <BigAmount value={total} currency={currency} width={width - GUTTER * 2 - 40} most={64} center />
+            <Text tone="onPanel" center>a year</Text>
+          </Panel>
           {tips.map((tip) => (
             <Animated.View key={tip.saving.id} layout={LinearTransition.duration(220)} exiting={FadeOut.duration(160)}>
               {tip.locked
@@ -56,7 +57,7 @@ export default function Savings() {
             </Animated.View>
           ))}
           {locked > 0 && (
-            <Button label={`See how to save ${money(locked)}`} icon="lock-open" onPress={() => setPaying(true)} testID="savings-unlock" />
+            <Button label={`See how to save ${about(locked)}`} icon="lock-open" onPress={() => setPaying(true)} testID="savings-unlock" />
           )}
         </>
       )}
@@ -71,7 +72,7 @@ export default function Savings() {
         />
       )}
 
-      <Paywall want={paying ? 'tips' : null} worth={money(locked)} onClose={() => setPaying(false)} />
+      <Paywall want={paying ? 'tips' : null} worth={about(locked)} onClose={() => setPaying(false)} />
       <CancelSheet
         sub={cancelling}
         onClose={() => setCancelling(null)}
@@ -116,13 +117,13 @@ function Tip({ tip: { saving }, onCancel, onHide }: {
 function Locked({ tip: { saving }, onPress }: { tip: Reveal; onPress: () => void }) {
   const s = useStyles();
   const { color } = useTheme();
-  const { money } = useLedger();
+  const { about } = useLedger();
   return (
     <Press onPress={onPress} scale={0.98} style={s.locked} testID="savings-locked">
       <View style={s.lock}><Ionicons name="lock-closed" size={20} color={color.accent} /></View>
       <View style={s.fill}>
         <Text kind="strong">{LOCKED_LABEL[saving.kind]}</Text>
-        <Text kind="small" tone="good">{money(saving.annual)} a year</Text>
+        <Text kind="small" tone="good">{about(saving.annual)} a year</Text>
       </View>
       <Ionicons name="chevron-forward" size={18} color={color.faint} />
     </Press>
@@ -136,7 +137,7 @@ function StillUsing({ sub, left, onAnswer }: {
   onAnswer: (id: string, used: boolean) => void;
 }) {
   const s = useStyles();
-  const { money, convert } = useLedger();
+  const { about, convert } = useLedger();
   return (
     <>
       <SectionTitle title="Do you still use it?" />
@@ -146,7 +147,7 @@ function StillUsing({ sub, left, onAnswer }: {
             <BrandIcon name={sub.name} domain={sub.domain} category={sub.category} size={52} />
             <View style={s.fill}>
               <Text kind="strong">{sub.name}</Text>
-              <Text kind="small" tone="muted">{money(convert(monthlyCostOf(sub), sub.currency) * 12)} a year</Text>
+              <Text kind="small" tone="muted">{about(convert(monthlyCostOf(sub), sub.currency) * 12)} a year</Text>
             </View>
             {left > 1 && <Text kind="small" tone="muted">{left} to go</Text>}
           </View>
@@ -166,7 +167,7 @@ const useStyles = themed((t) => ({
     flexDirection: 'row', alignItems: 'center', gap: 14, padding: 18, marginBottom: 16,
     borderRadius: radius.lg, backgroundColor: t.color.goodTint,
   },
-  total: { alignItems: 'center', marginVertical: 14 },
+  total: { marginBottom: 14 },
   tip: { gap: 14, marginBottom: 14 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   actions: { flexDirection: 'row', gap: 8 },

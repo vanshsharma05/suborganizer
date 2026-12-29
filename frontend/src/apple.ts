@@ -21,7 +21,7 @@
  */
 
 /** What `expo-apple-authentication` puts in `credential.fullName`. */
-export type AppleName = {
+type AppleName = {
   givenName?: string | null;
   familyName?: string | null;
   middleName?: string | null;

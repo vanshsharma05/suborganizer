@@ -4,7 +4,7 @@ import React, { useMemo } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { dayLabel } from '@/src/labels';
-import { Dawn } from '@/src/glow';
+import { Panel } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
 import { openDebts, personKey, type Debt } from '@/src/loans';
 import { BigAmount, fitAmount, Press, Skeleton } from '@/src/motion';
@@ -43,10 +43,16 @@ export default function People() {
   if (ready && loans.length === 0) return <Nobody onGive={give} onTake={take} />;
 
   return (
-    <Screen tab onRefresh={refresh}>
-      <Text kind="heading" style={s.title} accessibilityRole="header">{lent.length > 0 || !ready ? 'They owe you' : 'Nobody owes you'}</Text>
-      <BigAmount value={total(lent)} currency={currency} width={width - GUTTER * 2} most={64} />
-
+    <Screen
+      tab
+      onRefresh={refresh}
+      hero={
+        <>
+          <Text kind="strong" tone="onPanel" center accessibilityRole="header">{lent.length > 0 || !ready ? 'They owe you' : 'Nobody owes you'}</Text>
+          <BigAmount value={total(lent)} currency={currency} width={width - GUTTER * 2} most={76} center />
+        </>
+      }
+    >
       {!ready ? <Skeleton height={300} round={radius.lg} style={s.wall} /> : (
         <>
           {late.length > 0 && <Late debt={late[0]} />}
@@ -185,24 +191,22 @@ function Nobody({ onGive, onTake }: { onGive: () => void; onTake: () => void }) 
   const s = useStyles();
   return (
     <Screen tab>
-      <View style={s.nobody}>
-        <Dawn style={s.dawn} />
+      <Panel style={s.nobody}>
         <Text kind="title" tone="onPanel" accessibilityRole="header">Never ask “did you pay me back?” again</Text>
         <Text tone="onPanel">
           Write down who took money and when they return it. We remind you two days before, and you can nudge them on WhatsApp in one tap.
         </Text>
         <Button label="I lent money" icon="arrow-up" onPress={onGive} testID="people-lend" />
         <Button label="I borrowed money" icon="arrow-down" look="plain" onPress={onTake} testID="people-borrow" />
-      </View>
+      </Panel>
     </Screen>
   );
 }
 
 const useStyles = themed((t) => ({
   fill: { flex: 1 },
-  title: { marginTop: 14, marginBottom: 2 },
   late: {
-    flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, marginTop: 14,
+    flexDirection: 'row', alignItems: 'center', gap: 10, padding: 14, marginTop: 6,
     borderRadius: radius.md, backgroundColor: t.color.badTint,
   },
   wall: { gap: 8, marginTop: 14 },
@@ -217,5 +221,4 @@ const useStyles = themed((t) => ({
   buttons: { flexDirection: 'row', gap: 10, marginTop: 20 },
   list: { paddingVertical: 4 },
   nobody: { gap: 16, padding: 24, marginTop: 14 },
-  dawn: { borderRadius: radius.xl },
 }));

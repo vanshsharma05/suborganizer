@@ -18,7 +18,7 @@ import type { PriceChange, Subscription } from './api';
 // testable — currency.ts pulls in AsyncStorage and React for the live rate.
 import { monthlyEquivalent } from './cycles';
 
-export type PriceRise = {
+type PriceRise = {
   change: PriceChange;
   sub: Subscription;
   /** How much more, per billing period. */

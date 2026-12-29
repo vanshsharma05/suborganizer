@@ -11,7 +11,7 @@ import { runAudit } from './savings';
 import { dueForReview, prune, readUsage, record, writeUsage, type UsageLog } from './usage';
 
 export function useSavings() {
-  const { subs, changes, convert, money, today } = useLedger();
+  const { subs, changes, convert, about, today } = useLedger();
   const { unlocked } = usePurchases();
   /** Null until the phone's saved answers have been read. */
   const [saved, setSaved] = useState<{ usage: UsageLog; hidden: Dismissals } | null>(null);
@@ -31,7 +31,7 @@ export function useSavings() {
 
   const found = useMemo(() => {
     const audit = runAudit({
-      subs, changes, convert, money,
+      subs, changes, convert, money: about,
       usage: saved?.usage ?? {},
       hidden: activeIds(saved?.hidden ?? {}),
     });
@@ -47,7 +47,7 @@ export function useSavings() {
       /** Subscriptions to ask about, the least recently asked first. */
       ask: toAsk.flatMap((id) => active.find((s) => s.id === id) ?? []),
     };
-  }, [subs, changes, convert, money, today, saved, unlocked]);
+  }, [subs, changes, convert, about, today, saved, unlocked]);
 
   const answer = (id: string, used: boolean): void => {
     if (!saved) return;

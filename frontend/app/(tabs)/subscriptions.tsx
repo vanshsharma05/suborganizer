@@ -6,6 +6,7 @@ import type { Subscription } from '@/src/api';
 import { monthlyCostOf } from '@/src/cycles';
 import { parseISODate, toISODate } from '@/src/dates';
 import { WEEKDAYS, weeksAround } from '@/src/date-sheet';
+import { isPaidOff, isRunning, paymentsLeft } from '@/src/instalments';
 import { dayLabel, shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { lastDay, monthOf } from '@/src/month';
@@ -25,7 +26,7 @@ export default function Subscriptions() {
   const router = useRouter();
   const { width } = useWindowDimensions();
   const params = useLocalSearchParams<{ view?: View_ }>();
-  const { subs, ready, currency, money, convert, today, refresh } = useLedger();
+  const { subs, ready, currency, about, convert, today, refresh } = useLedger();
   const [view, setView] = useState<View_>('list');
 
   useEffect(() => {
@@ -33,14 +34,27 @@ export default function Subscriptions() {
   }, [params.view]);
 
   const now = parseISODate(today) ?? new Date();
-  const active = subs.filter((x) => x.status === 'active');
+  const active = subs.filter((x) => isRunning(x, today));
   const paying = active.filter((x) => !isInTrial(x, now));
   const monthly = paying.reduce((n, x) => n + convert(monthlyCostOf(x), x.currency), 0);
   const add = () => router.push({ pathname: '/subscription/[id]', params: { id: 'new' } });
 
   return (
-    <Screen tab onRefresh={refresh}>
-      <TabTitle title="Subscriptions" right={<IconButton icon="add" label="Add a subscription" onPress={add} testID="subs-add" />} />
+    <Screen
+      tab
+      onRefresh={refresh}
+      hero={
+        <>
+          <TabTitle title="Subscriptions" right={<IconButton icon="add" label="Add a subscription" onPress={add} testID="subs-add" />} />
+          {subs.length > 0 && (
+            <>
+              <BigAmount value={Math.round(monthly)} currency={currency} width={width - GUTTER * 2} most={76} />
+              <Text tone="onPanel">a month, which is {about(monthly * 12)} a year</Text>
+            </>
+          )}
+        </>
+      }
+    >
 
       {!ready ? (
         <View style={s.loading}>
@@ -57,10 +71,6 @@ export default function Subscriptions() {
         />
       ) : (
         <>
-          <View style={s.total}>
-            <BigAmount value={monthly} currency={currency} width={width - GUTTER * 2} most={64} />
-            <Text tone="soft">a month, which is {money(monthly * 12)} a year</Text>
-          </View>
           <Segmented<View_>
             options={[{ value: 'list', label: 'List' }, { value: 'calendar', label: 'Calendar' }]}
             value={view}
@@ -114,7 +124,11 @@ function List({ subs }: { subs: readonly Subscription[] }) {
   const active = [...next.values()];
   const trials = active.filter((c) => isInTrial(c.sub, now));
   const rest = active.filter((c) => !isInTrial(c.sub, now));
-  const stopped = subs.filter((x) => x.status !== 'active');
+  const stopped = subs.filter((x) => !isRunning(x, today));
+  const whenText = ({ sub, days, on }: Charge): string => {
+    const left = paymentsLeft(sub, today);
+    return `${days < 7 ? whenLabel(days) : dayLabel(on, today)}${left === null ? '' : `, ${left} left`}`;
+  };
 
   return (
     <>
@@ -138,12 +152,12 @@ function List({ subs }: { subs: readonly Subscription[] }) {
         <>
           <SectionTitle title={`Paying for ${rest.length}`} />
           <Card style={s.list}>
-            {rest.map(({ sub, days, on }, i) => (
+            {rest.map((c, i) => (
               <SubRow
-                key={sub.id}
-                sub={sub}
-                detail={days < 7 ? whenLabel(days) : dayLabel(on, today)}
-                tone={days <= 1 ? 'accent' : 'muted'}
+                key={c.sub.id}
+                sub={c.sub}
+                detail={whenText(c)}
+                tone={c.days <= 1 ? 'accent' : 'muted'}
                 last={i === rest.length - 1}
               />
             ))}
@@ -158,7 +172,7 @@ function List({ subs }: { subs: readonly Subscription[] }) {
               <SubRow
                 key={sub.id}
                 sub={sub}
-                detail={`${sub.status === 'paused' ? 'Paused' : 'Cancelled'}${sub.ended_on ? ` on ${shortDay(sub.ended_on)}` : ''}`}
+                detail={isPaidOff(sub, today) ? 'All paid' : `${sub.status === 'paused' ? 'Paused' : 'Cancelled'}${sub.ended_on ? ` on ${shortDay(sub.ended_on)}` : ''}`}
                 last={i === stopped.length - 1}
               />
             ))}
@@ -202,9 +216,9 @@ function Calendar({ active }: { active: readonly Subscription[] }) {
     <>
       <Card style={s.calendar}>
         <View style={s.months}>
-          <IconButton icon="chevron-back" label="Month before" disabled={ahead === 0} onPress={() => go(-1)} />
+          <IconButton quick icon="chevron-back" label="Month before" disabled={ahead === 0} onPress={() => go(-1)} />
           <Text kind="strong" center style={s.fill}>{format(shown, 'MMMM yyyy')}</Text>
-          <IconButton icon="chevron-forward" label="Month after" disabled={ahead === MONTHS_AHEAD - 1} onPress={() => go(1)} />
+          <IconButton quick icon="chevron-forward" label="Month after" disabled={ahead === MONTHS_AHEAD - 1} onPress={() => go(1)} />
         </View>
         <View style={s.grid}>
           {WEEKDAYS.map((d) => (
@@ -273,7 +287,6 @@ function Calendar({ active }: { active: readonly Subscription[] }) {
 const useStyles = themed((t) => ({
   fill: { flex: 1 },
   loading: { gap: 16, marginTop: 16 },
-  total: { marginTop: 8, marginBottom: 20 },
   right: { alignItems: 'flex-end' },
   list: { paddingVertical: 4 },
   calendar: { marginTop: 16, paddingHorizontal: 10, paddingVertical: 8 },

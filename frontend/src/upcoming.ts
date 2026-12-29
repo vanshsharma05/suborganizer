@@ -33,7 +33,8 @@ export function upcomingCharges(
   for (const sub of subs) {
     if (sub.status !== 'active') continue;
     let on = currentRenewal(sub.next_renewal, sub.billing_cycle, today, sub.anchor_day);
-    for (let step = 0; step < MAX_STEPS && on <= until; step += 1) {
+    const end = sub.last_on && sub.last_on < until ? sub.last_on : until;
+    for (let step = 0; step < MAX_STEPS && on <= end; step += 1) {
       const days = daysUntilISO(on, now);
       if (days === null) break;
       out.push({ sub, on, days });
@@ -48,12 +49,13 @@ export function upcomingCharges(
  * Charges inside the reminder window the person chose, not yet answered.
  *
  * Answering "Keep it" moves the stored date past this renewal, and "Later" sets
- * a snooze date, so either one takes the charge off this list.
+ * a snooze date, so either one takes the charge off this list. An instalment is
+ * never asked about, because it cannot be cancelled.
  */
 export function needsAnswer(subs: readonly Subscription[], today: string): Charge[] {
   const now = parseISODate(today) ?? new Date();
   return subs
-    .filter((s) => s.status === 'active' && (daysUntilISO(s.snoozed_until, now) ?? 0) <= 0)
+    .filter((s) => s.status === 'active' && !s.last_on && (daysUntilISO(s.snoozed_until, now) ?? 0) <= 0)
     .flatMap((sub) => {
       const on = currentRenewal(sub.next_renewal, sub.billing_cycle, today, sub.anchor_day);
       const days = daysUntilISO(on, now);

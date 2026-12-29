@@ -2,12 +2,15 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
-import React from 'react';
+import React, { useState } from 'react';
 import { View } from 'react-native';
 import { CATEGORIES, type CategoryId } from './categories';
+import { DateSheet } from './date-sheet';
+import { shiftISODate } from './dates';
+import { dayLabel } from './labels';
 import { useLedger } from './ledger';
 import { Press } from './motion';
-import { methodIcon } from './payment-methods';
+import { methodIcon, type PaymentMethod } from './payment-methods';
 import { Text } from './text';
 import { radius, themed, useTheme } from './theme';
 import { CategoryIcon, Chip, type Icon } from './ui';
@@ -41,10 +44,15 @@ export function CategoryPicker({ value, onChange }: {
   );
 }
 
+/** Money put away is moved out first, never spent straight from there. */
+const canPay = ({ kind }: PaymentMethod): boolean => kind !== 'savings' && kind !== 'invested';
+
 /** The person's own ways of paying, and a way to add another. */
-export function MethodPicker({ value, onChange }: {
+export function MethodPicker({ value, onChange, any = false }: {
   value: string | null;
   onChange: (next: string) => void;
+  /** Offers savings and investments too, for money coming in. */
+  any?: boolean;
 }) {
   const s = useStyles();
   const router = useRouter();
@@ -55,7 +63,7 @@ export function MethodPicker({ value, onChange }: {
   return (
     <View style={s.chips}>
       {gone && <Chip label={value} icon={methodIcon(value, methods)} selected onPress={() => {}} />}
-      {methods.map((m) => (
+      {methods.filter((m) => any || canPay(m) || m.label === value).map((m) => (
         <Chip
           key={m.id}
           label={m.label}
@@ -67,6 +75,32 @@ export function MethodPicker({ value, onChange }: {
       ))}
       <Chip label="Add" icon="add" role="button" onPress={() => router.push('/wallet')} testID="method-add" />
     </View>
+  );
+}
+
+/** Today, yesterday, or any other day. */
+export function DayPicker({ value, onChange, title, latest, testID }: {
+  value: string;
+  onChange: (day: string) => void;
+  /** Over the calendar. */
+  title: string;
+  latest?: string;
+  testID?: string;
+}) {
+  const s = useStyles();
+  const { today } = useLedger();
+  const [choosing, setChoosing] = useState(false);
+  const yesterday = shiftISODate(today, -1);
+  const other = value !== today && value !== yesterday;
+  return (
+    <>
+      <View style={s.chips}>
+        <Chip label="Today" selected={value === today} onPress={() => onChange(today)} />
+        <Chip label="Yesterday" selected={value === yesterday} onPress={() => onChange(yesterday)} />
+        <Chip label={other ? dayLabel(value, today) : 'Another day'} icon="calendar-outline" selected={other} onPress={() => setChoosing(true)} testID={testID} />
+      </View>
+      <DateSheet open={choosing} value={value} latest={latest} title={title} onClose={() => setChoosing(false)} onPick={onChange} />
+    </>
   );
 }
 

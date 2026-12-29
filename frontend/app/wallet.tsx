@@ -1,22 +1,23 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
+import { DayGrid } from '@/src/day-grid';
 import { AmountEntry } from '@/src/keypad';
-import { dayLabel, ordinal, shortDay } from '@/src/labels';
+import { dayLabel, shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { Press } from '@/src/motion';
-import { methodIcon, type MethodKind, type PaymentMethod } from '@/src/payment-methods';
+import { COMMON_BANKS, COMMON_CARDS, methodIcon, type MethodKind, type MethodPatch, type PaymentMethod } from '@/src/payment-methods';
 import { PickRow } from '@/src/pickers';
 import { usePopup, type Outcome } from '@/src/popup';
 import { Pouch } from '@/src/pouch';
 import { Text } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
 import { Button, Card, Chip, Field, Header, Notice, Row, Screen, SectionTitle, Segmented, Sheet } from '@/src/ui';
-import { holdsMoney, isCredit, setOn, type Pocket } from '@/src/wallet';
+import { holdsMoney, isCredit, keptApart, setOn, worth, type Pocket } from '@/src/wallet';
 
 /** What the panel at the bottom is asking. */
-type Panel = { ask: 'add' } | { ask: 'about' | 'amount' | 'day'; id: string };
+type Panel = { ask: 'add' } | { ask: 'about' | 'amount' | 'day' | 'cost'; id: string };
 
 const SHOWN_TRANSFERS = 4;
 
@@ -26,15 +27,18 @@ export default function Wallet() {
   const { color } = useTheme();
   const { width } = useWindowDimensions();
   const router = useRouter();
+  const { open: asked } = useLocalSearchParams<{ open?: string }>();
   const { ask, done } = usePopup();
   const {
-    methods, pockets, transfers, today, currency, money, convert, refresh, changeMethod, addMethod, removeMethod, undoMove,
+    methods, pockets, transfers, today, currency, money, convert, refresh, changeMethod, addMethod, removeMethod, undoMove, saveExpense, saveIncome,
   } = useLedger();
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(asked ? { ask: 'amount', id: asked } : null);
   const [problem, setProblem] = useState<string | null>(null);
 
   const bills = pockets.filter((p) => isCredit(p.method) && (p.now ?? 0) > 0);
-  const ways = pockets.filter((p) => !holdsMoney(p.method) && !isCredit(p.method));
+  const apart = pockets.filter((p) => keptApart(p.method));
+  const { saved, invested, held } = worth(pockets);
+  const ways = pockets.filter((p) => p.method.kind === 'upi' || (p.method.kind === 'card' && !isCredit(p.method)));
   const current = panel && 'id' in panel ? pockets.find((p) => p.method.id === panel.id) : undefined;
   const banks = methods.filter((m) => m.kind === 'bank');
 
@@ -46,19 +50,48 @@ export default function Wallet() {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');
     });
   };
-  const open = ({ method, now }: Pocket): void =>
-    setPanel({ ask: now === null && (holdsMoney(method) || isCredit(method)) ? 'amount' : 'about', id: method.id });
+  const open = ({ method, now }: Pocket): void => {
+    if (isCredit(method) && now !== null) return router.push({ pathname: '/card/[id]', params: { id: method.id } });
+    setPanel({ ask: now === null && method.kind !== 'upi' && !(method.kind === 'card' && !isCredit(method)) ? 'amount' : 'about', id: method.id });
+  };
 
-  const saveAmount = ({ method }: Pocket, amount: number): void => {
-    const next = isCredit(method) && method.due_day === null;
-    setPanel(next ? { ask: 'day', id: method.id } : null);
-    run(changeMethod(method.id, { balance: amount }), next ? undefined : 'Saved');
+  const saveAmount = (pocket: Pocket, amount: number): void => {
+    const { method, now } = pocket;
+    const next = isCredit(method) && method.due_day === null ? 'day'
+      : method.kind === 'invested' && method.cost === null ? 'cost'
+      : method.kind === 'held' && now === null ? 'about' : null;
+    const set = (): void => run(changeMethod(method.id, { balance: amount }), next ? undefined : 'Saved');
+    setPanel(next && { ask: next, id: method.id });
+    const missing = Math.round(((now ?? amount) - amount) * 100) / 100;
+    if (!holdsMoney(method) || missing === 0) return set();
+    explain(method, missing, set);
+  };
+  /** A gap means something was not written down. It is asked about, not hidden. */
+  const explain = (method: PaymentMethod, missing: number, set: () => void): void => {
+    const gap = Math.abs(missing);
+    const entry = { amount: gap, currency, excluded: false, payment_method: method.label };
+    ask({
+      title: `${money(gap)} ${missing > 0 ? 'less' : 'more'} than we counted`,
+      body: missing > 0 ? 'Something you paid for was probably not written down.' : 'Something that came in was probably not written down.',
+      icon: 'help',
+      stay: 'Cancel',
+      answers: [
+        { label: 'Only correct the amount', onPress: set },
+        missing > 0
+          ? { label: 'Add it as an unknown spend', onPress: () => run(saveExpense(null, {
+            ...entry, merchant: 'Unknown', spent_on: today, category: 'Other', for_work: false, posted_on: null, message_id: null, notes: null,
+          }), 'Added to your spends') }
+          : { label: 'Add it as money in', onPress: () => run(saveIncome(null, {
+            ...entry, name: 'Unknown', starts_on: today, repeats: 'once', ended_on: null, sure: true,
+          }), 'Added as money in') },
+      ],
+    });
   };
   const remove = (method: PaymentMethod): void => {
     setPanel(null);
     ask({
       title: `Remove ${method.label}?`,
-      body: holdsMoney(method) || isCredit(method)
+      body: method.balance !== null
         ? 'Its amount leaves your wallet. Past payments keep the name.'
         : 'Past payments keep the name.',
       icon: 'trash',
@@ -70,7 +103,7 @@ export default function Wallet() {
   const add = (label: string, kind: MethodKind, debit: boolean): void => {
     run(addMethod(label, kind).then(async (made) => {
       if (debit && banks[0]) await changeMethod(made.id, { bank_id: banks[0].id });
-      setPanel({ ask: holdsMoney(made) || (kind === 'card' && !debit) ? 'amount' : 'about', id: made.id });
+      setPanel({ ask: kind === 'upi' || debit ? 'about' : 'amount', id: made.id });
     }));
   };
   const undo = (id: string, amount: string): void => ask({
@@ -86,8 +119,11 @@ export default function Wallet() {
     : !current ? undefined
     : panel?.ask === 'day' ? `Which day is the ${current.method.label} bill due?`
     : panel?.ask === 'about' ? current.method.label
+    : panel?.ask === 'cost' ? `How much did you put into ${current.method.label}?`
     : isCredit(current.method) ? `How much do you owe on ${current.method.label}?`
-    : `How much is in ${current.method.label}?`;
+    : current.method.kind === 'invested' ? `What is ${current.method.label} worth now?`
+    : current.now === null ? `How much is in ${current.method.label}?`
+    : `How much does ${current.method.label} have now?`;
 
   return (
     <Screen header={<Header title="Wallet" />} onRefresh={refresh}>
@@ -106,9 +142,12 @@ export default function Wallet() {
               <Row
                 key={p.method.id}
                 lead={<View style={[s.icon, s.warm]}><Ionicons name="card" size={22} color={color.ember} /></View>}
-                title={money(p.now!)}
-                detail={`${p.method.label}, ${p.due ? `by ${shortDay(p.due)}` : 'no date yet'}`}
-                right={(
+                title={money(p.due ? p.bills.find((b) => b.due === p.due)!.left : p.now!)}
+                detail={`${p.method.label}, ${p.due ? `${p.due < today ? 'was due' : 'by'} ${shortDay(p.due)}` : 'no date yet'}`}
+                detailTone={p.due && p.due < today ? 'bad' : 'muted'}
+                onPress={() => open(p)}
+                testID={`bill-${p.method.label}`}
+                action={(
                   <Press onPress={() => router.push({ pathname: '/move', params: { to: p.method.label } })} style={s.pay} label={`Pay ${p.method.label}`} testID={`pay-${p.method.label}`}>
                     <Text kind="label" style={s.payText}>Pay</Text>
                   </Press>
@@ -117,6 +156,34 @@ export default function Wallet() {
               />
             ))}
           </Card>
+        </>
+      )}
+
+      {apart.length > 0 && (
+        <>
+          <SectionTitle title="Kept apart" />
+          <Card style={s.list}>
+            {apart.map((p, i) => (
+              <Row
+                key={p.method.id}
+                lead={<View style={[s.icon, p.method.kind !== 'held' && s.green]}><Ionicons name={methodIcon(p.method.label, methods)} size={22} color={p.method.kind === 'held' ? color.accent : color.good} /></View>}
+                title={p.method.label}
+                detail={apartDetail(p, money)}
+                detailTone={p.put !== null && p.now !== null && p.now < p.put ? 'bad' : 'muted'}
+                right={p.now === null ? <Text kind="label" tone="accent">Add amount</Text> : <Text kind="strong" tabular>{money(p.now)}</Text>}
+                onPress={() => open(p)}
+                last={i === apart.length - 1}
+                testID={`apart-${p.method.label}`}
+              />
+            ))}
+          </Card>
+          <Text kind="small" tone="muted" style={s.under}>
+            {[
+              saved > 0 && `${money(saved)} saved`,
+              invested > 0 && `${money(invested)} invested`,
+              held > 0 && `${money(held)} belongs to others`,
+            ].filter(Boolean).join(', ') || 'None of this'} and not counted in what you can spend.
+          </Text>
         </>
       )}
 
@@ -172,12 +239,25 @@ export default function Wallet() {
             onSave={(amount) => saveAmount(current, amount)}
           />
         )}
+        {current && panel?.ask === 'cost' && (
+          <AmountEntry
+            key={`cost-${current.method.id}`}
+            value={current.put ?? 0}
+            currency={currency}
+            saveLabel="Save"
+            zero
+            onSave={(cost) => {
+              setPanel(null);
+              run(changeMethod(current.method.id, { cost }), 'Saved');
+            }}
+          />
+        )}
         {current && panel?.ask === 'day' && (
           <DayGrid
             value={current.method.due_day}
             onPick={(day) => {
               setPanel(null);
-              run(changeMethod(current.method.id, { due_day: day }), day ? 'We will remind you' : 'Saved');
+              run(changeMethod(current.method.id, { due_day: day }), 'We will remind you');
             }}
           />
         )}
@@ -186,10 +266,14 @@ export default function Wallet() {
             pocket={current}
             banks={banks}
             onAsk={(next) => setPanel({ ask: next, id: current.method.id })}
-            onChange={(patch) => run(changeMethod(current.method.id, patch))}
+            onChange={(patch) => {
+              // From here on it is a credit card, so what is owed comes next.
+              if (current.method.kind === 'card' && patch.bank_id === null) setPanel({ ask: 'amount', id: current.method.id });
+              run(changeMethod(current.method.id, patch));
+            }}
             onMove={() => {
               setPanel(null);
-              router.push({ pathname: '/move', params: { [isCredit(current.method) ? 'to' : 'from']: current.method.label } });
+              router.push({ pathname: '/move', params: { from: current.method.label } });
             }}
             onRemove={methods.length > 1 ? () => remove(current.method) : undefined}
           />
@@ -199,20 +283,29 @@ export default function Wallet() {
   );
 }
 
-/** One place or card, and everything that can be changed about it. */
+/** What the amount of something kept apart means. */
+function apartDetail({ method, now, put, bank }: Pocket, money: (n: number) => string): string {
+  if (method.kind === 'held') return bank ? `Not yours, kept in ${bank.label}` : 'Not yours';
+  if (method.kind === 'savings') return 'Savings';
+  if (now === null || put === null || put === now) return 'Investment';
+  return `${money(Math.abs(now - put))} ${now > put ? 'up' : 'down'} on what you put in`;
+}
+
+/** One place, and everything that can be changed about it. A credit card has its own screen. */
 function About({ pocket, banks, onAsk, onChange, onMove, onRemove }: {
   pocket: Pocket;
   banks: readonly PaymentMethod[];
-  onAsk: (next: 'amount' | 'day') => void;
-  onChange: (patch: { bank_id: string | null }) => void;
+  onAsk: (next: 'amount' | 'cost') => void;
+  onChange: (patch: MethodPatch) => void;
   onMove: () => void;
   onRemove?: () => void;
 }) {
   const s = useStyles();
   const { money, today } = useLedger();
-  const { method, now, bank, due } = pocket;
-  const credit = isCredit(method);
-  const holds = credit || holdsMoney(method);
+  const { method, now, bank, put } = pocket;
+  const held = method.kind === 'held';
+  const debit = method.kind === 'card';
+  const holds = holdsMoney(method) || keptApart(method);
   const since = setOn(method);
 
   return (
@@ -220,50 +313,41 @@ function About({ pocket, banks, onAsk, onChange, onMove, onRemove }: {
       {holds && now !== null && (
         <View>
           <Text kind="hero" center numberOfLines={1} adjustsFontSizeToFit>{now < 0 ? '−' : ''}{money(Math.abs(now))}</Text>
-          <Text tone="soft" center>
-            {credit
-              ? due ? `Pay by ${dayLabel(due, today)}` : now > 0 ? 'You owe this' : 'Nothing to pay'
-              : since ? `Counted from what you set ${dayLabel(since, today).toLowerCase()}` : ''}
-          </Text>
+          {since && <Text tone="soft" center>Counted from what you set {dayLabel(since, today).toLowerCase()}</Text>}
         </View>
       )}
-      {(!credit || (now ?? 0) > 0) && holds && (
-        <Button label={credit ? 'Pay this bill' : 'Move money out of it'} icon={credit ? 'checkmark' : 'swap-horizontal'} onPress={onMove} testID="about-move" />
-      )}
-      {method.kind === 'card' && (
+      {holds && <Button label="Move money out of it" icon="swap-horizontal" onPress={onMove} testID="about-move" />}
+      {debit && (
         <Segmented
           options={[{ value: 'later', label: 'I pay later' }, { value: 'now', label: 'From my bank' }]}
-          value={credit ? 'later' : 'now'}
-          onChange={(v) => {
-            if (v === 'later') onChange({ bank_id: null });
-            else if (banks[0]) onChange({ bank_id: banks[0].id });
-          }}
+          value="now"
+          onChange={(v) => v === 'later' && onChange({ bank_id: null })}
         />
       )}
-      {!holds && (
+      {(!holds || held) && (
         <>
-          <Text kind="strong">Which bank does it come out of?</Text>
+          <Text kind="strong">{held ? 'Which bank is it kept in?' : 'Which bank does it come out of?'}</Text>
           {banks.length > 0 ? (
             <View style={s.chips}>
               {banks.map((b) => (
                 <Chip key={b.id} label={b.label} icon="business" selected={b.id === bank?.id} onPress={() => onChange({ bank_id: b.id })} testID={`bank-${b.label}`} />
               ))}
+              {held && <Chip label="None of them" selected={bank === null} onPress={() => onChange({ bank_id: null })} testID="bank-none" />}
             </View>
-          ) : <Text tone="soft">Add your bank first, and what you pay with {method.label} is taken off it.</Text>}
+          ) : <Text tone="soft">{held ? 'Add your bank first, and this is taken off what is yours in it.' : `Add your bank first, and what you pay with ${method.label} is taken off it.`}</Text>}
         </>
       )}
       {holds && (
         <Card style={s.list}>
-          <PickRow icon="create-outline" label={credit ? 'Change what I owe' : 'Change the amount'} onPress={() => onAsk('amount')} last={!credit} testID="about-amount" />
-          {credit && (
-            <PickRow
-              icon="calendar-outline"
-              label="Bill is due"
-              value={method.due_day ? `on the ${dayName(method.due_day)}` : 'Not set'}
-              onPress={() => onAsk('day')}
-              last
-              testID="about-day"
-            />
+          <PickRow
+            icon="create-outline"
+            label={method.kind === 'bank' ? 'Check it against my bank' : 'Change the amount'}
+            onPress={() => onAsk('amount')}
+            last={method.kind !== 'invested'}
+            testID="about-amount"
+          />
+          {method.kind === 'invested' && (
+            <PickRow icon="download-outline" label="What I put in" value={put === null ? 'Not set' : money(put)} onPress={() => onAsk('cost')} last testID="about-cost" />
           )}
         </Card>
       )}
@@ -272,34 +356,15 @@ function About({ pocket, banks, onAsk, onChange, onMove, onRemove }: {
   );
 }
 
-/** "5th", from any month with 31 days. */
-const dayName = (day: number): string => ordinal(`2026-01-${String(day).padStart(2, '0')}`);
-
-function DayGrid({ value, onPick }: { value: number | null; onPick: (day: number | null) => void }) {
-  const s = useStyles();
-  return (
-    <>
-      <View style={s.days}>
-        {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => (
-          <Press key={day} onPress={() => onPick(day)} scale={0.88} selected={day === value} label={dayName(day)} style={s.cell} testID={`day-${day}`}>
-            <View style={[s.day, day === value && s.dayOn]}>
-              <Text kind="strong" tone={day === value ? 'onFill' : 'ink'} maxFontSizeMultiplier={1.1}>{day}</Text>
-            </View>
-          </Press>
-        ))}
-      </View>
-      <Text tone="soft" center>It is on your card statement. We remind you 3 days before.</Text>
-      <Button label="I will add it later" look="plain" onPress={() => onPick(value)} />
-    </>
-  );
-}
-
 const KINDS = [
-  { id: 'bank', label: 'Bank', icon: 'business', kind: 'bank', names: ['SBI', 'HDFC Bank', 'ICICI Bank', 'Axis Bank', 'Kotak', 'PNB'] },
-  { id: 'credit', label: 'Credit card', icon: 'card', kind: 'card', names: ['HDFC card', 'SBI card', 'ICICI card', 'Axis card', 'Amex'] },
+  { id: 'bank', label: 'Bank', icon: 'business', kind: 'bank', names: COMMON_BANKS },
+  { id: 'credit', label: 'Credit card', icon: 'card', kind: 'card', names: COMMON_CARDS },
   { id: 'upi', label: 'UPI app', icon: 'phone-portrait', kind: 'upi', names: ['GPay', 'PhonePe', 'Paytm', 'BHIM'] },
   { id: 'debit', label: 'Debit card', icon: 'card-outline', kind: 'card', names: ['SBI debit card', 'HDFC debit card', 'ICICI debit card'] },
-  { id: 'cash', label: 'Cash', icon: 'cash', kind: 'cash', names: ['Cash at home', 'Savings box'] },
+  { id: 'cash', label: 'Cash', icon: 'cash', kind: 'cash', names: ['Cash at home', 'Coin box'] },
+  { id: 'savings', label: 'Savings', icon: 'leaf', kind: 'savings', names: ['Fixed deposit', 'Emergency fund', 'Savings account'] },
+  { id: 'invested', label: 'Investment', icon: 'trending-up', kind: 'invested', names: ['Mutual funds', 'Stocks', 'Gold', 'PPF'] },
+  { id: 'held', label: 'Not mine', icon: 'people', kind: 'held', names: ['Business pool', 'Office money', 'Family money'] },
   { id: 'wallet', label: 'Wallet', icon: 'wallet', kind: 'wallet', names: ['Paytm Wallet', 'Amazon Pay'] },
 ] as const;
 
@@ -363,12 +428,10 @@ const useStyles = themed((t) => ({
     width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',
     backgroundColor: t.color.tint,
   },
+  green: { backgroundColor: t.color.goodTint },
+  under: { marginTop: 8, marginHorizontal: 4 },
   warm: { backgroundColor: t.color.emberTint },
   pay: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 20, borderRadius: radius.pill, backgroundColor: t.color.orange },
   payText: { color: t.color.onOrange },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  days: { flexDirection: 'row', flexWrap: 'wrap' },
-  cell: { width: '14.2857%', height: 50, alignItems: 'center', justifyContent: 'center' },
-  day: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: t.color.card },
-  dayOn: { backgroundColor: t.color.fill },
 }));

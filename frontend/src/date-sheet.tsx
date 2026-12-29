@@ -64,9 +64,9 @@ function Month({ value, earliest = '', latest = '9999', onPick }: {
   return (
     <View>
       <View style={s.head}>
-        <IconButton icon="chevron-back" label="Previous month" onPress={() => setMonth((m) => addMonths(m, -1))} />
+        <IconButton quick icon="chevron-back" label="Previous month" onPress={() => setMonth((m) => addMonths(m, -1))} />
         <Text kind="strong" center style={s.fill}>{format(month, 'MMMM yyyy')}</Text>
-        <IconButton icon="chevron-forward" label="Next month" onPress={() => setMonth((m) => addMonths(m, 1))} />
+        <IconButton quick icon="chevron-forward" label="Next month" onPress={() => setMonth((m) => addMonths(m, 1))} />
       </View>
       <View style={s.grid}>
         {WEEKDAYS.map((d) => (

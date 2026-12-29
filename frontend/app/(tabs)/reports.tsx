@@ -1,9 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, useWindowDimensions, View } from 'react-native';
+import { useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAuth } from '@/src/auth-context';
 import { categoryOf, type CategoryId } from '@/src/categories';
 import { MonthBars, Ring, ShareLine } from '@/src/charts';
@@ -25,19 +24,16 @@ import { monthReportHtml, workClaimHtml } from '@/src/report-pdf';
 import { plainName } from '@/src/services';
 import { Text } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
-import { Card, CategoryIcon, Empty, Notice, Screen, SectionTitle, TabTitle, useNavSpace, usePull } from '@/src/ui';
+import { Card, CategoryIcon, Empty, Notice, Screen, SectionTitle, TabTitle } from '@/src/ui';
 import { usePdf } from '@/src/use-pdf';
 
 export default function Reports() {
   const s = useStyles();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const navSpace = useNavSpace();
   const { width } = useWindowDimensions();
   const { color } = useTheme();
   const { entries, ready, today, currency, money, refresh } = useLedger();
   const { unlocked } = usePurchases();
-  const pull = usePull(refresh);
   const pdf = usePdf();
   const [month, setMonth] = useState(() => monthOf(today));
   const [year, setYear] = useState(false);
@@ -74,56 +70,52 @@ export default function Reports() {
     );
   }
 
-  return (
-    <View style={s.page}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={s.scroll}
-        refreshControl={<RefreshControl {...pull} progressViewOffset={insets.top} />}
+  const hero = (
+    <>
+      <Text kind="strong" tone="onPanel" center accessibilityRole="header">Spent in {monthName(month, today)}</Text>
+      <BigAmount value={sum(report.own)} currency={currency} width={width - GUTTER * 2} most={76} center />
+      <Versus text={report.versus?.text ?? null} better={(report.versus?.difference ?? 0) <= 0} move={report.move} />
+      <View style={s.bars}>
+        <MonthBars
+          key={shown.length}
+          months={monthTotals(entries, shown)}
+          selected={month}
+          onSelect={setMonth}
+          money={money}
+          label={shortMonth}
+        />
+      </View>
+      <Press
+        onPress={() => {
+          if (!unlocked) return setWant('history');
+          // A month that is about to leave the chart cannot stay chosen.
+          if (year && !monthsEnding(monthOf(today), FREE_MONTHS).includes(month)) setMonth(monthOf(today));
+          setYear(!year);
+        }}
+        style={s.year}
+        testID="reports-year"
       >
-        <View style={[s.top, { paddingTop: insets.top + 18 }]}>
-          <Text kind="strong" center accessibilityRole="header">Spent in {monthName(month, today)}</Text>
-          <BigAmount value={sum(report.own)} currency={currency} width={width - GUTTER * 2} most={76} center />
-          <Versus text={report.versus?.text ?? null} better={(report.versus?.difference ?? 0) <= 0} move={report.move} />
-          <View style={s.bars}>
-            <MonthBars
-              key={shown.length}
-              months={monthTotals(entries, shown)}
-              selected={month}
-              onSelect={setMonth}
-              money={money}
-              label={shortMonth}
-            />
-          </View>
-          <Press
-            onPress={() => {
-              if (!unlocked) return setWant('history');
-              // A month that is about to leave the chart cannot stay chosen.
-              if (year && !monthsEnding(monthOf(today), FREE_MONTHS).includes(month)) setMonth(monthOf(today));
-              setYear(!year);
-            }}
-            style={s.year}
-            testID="reports-year"
-          >
-            {!unlocked && <Ionicons name="lock-closed" size={16} color={color.accent} />}
-            <Text kind="label" tone="accent">{year ? 'Show 6 months' : 'Show 12 months'}</Text>
-          </Press>
-        </View>
+        {!unlocked && <Ionicons name="lock-closed" size={16} color={color.onPanel} />}
+        <Text kind="label" tone="onPanel">{year ? 'Show 6 months' : 'Show 12 months'}</Text>
+      </Press>
+    </>
+  );
 
-        <View style={[s.sheet, { paddingBottom: navSpace + 12 }]}>
-          {!ready ? <Skeleton height={420} round={radius.lg} /> : (
-            <>
-              <WhereItWent key={month} slices={report.categories} name={monthName(month, today)} />
-              <InAndOut month={month} spent={sum(report.own)} />
-              {report.methods.length > 0 && <HowYouPaid slices={report.methods} />}
-              {report.own.length > 2 && <GoodToKnow entries={report.own} month={month} />}
-              <Send entries={report.own} month={month} versus={report.versus?.text ?? null} pdf={pdf} />
-            </>
-          )}
-        </View>
-      </ScrollView>
+  return (
+    <>
+      <Screen tab onRefresh={refresh} hero={hero}>
+        {!ready ? <Skeleton height={420} round={radius.lg} /> : (
+          <>
+            <WhereItWent key={month} slices={report.categories} name={monthName(month, today)} />
+            <InAndOut month={month} spent={sum(report.own)} />
+            {report.methods.length > 0 && <HowYouPaid slices={report.methods} />}
+            {report.own.length > 2 && <GoodToKnow entries={report.own} month={month} />}
+            <Send entries={report.own} month={month} versus={report.versus?.text ?? null} pdf={pdf} />
+          </>
+        )}
+      </Screen>
       <Paywall want={want ?? pdf.locked} onClose={() => (want ? setWant(null) : pdf.unlock())} />
-    </View>
+    </>
   );
 }
 
@@ -140,11 +132,11 @@ function Versus({ text, better, move }: {
   return (
     <View style={s.versus}>
       <View style={s.versusLine}>
-        <Ionicons name={better ? 'trending-down' : 'trending-up'} size={22} color={better ? color.good : color.warn} />
-        <Text kind="strong" tone={better ? 'good' : 'warn'} style={s.shrink}>{text}</Text>
+        <Ionicons name={better ? 'trending-down' : 'trending-up'} size={20} color={better ? color.good : color.warn} />
+        <Text kind="label" tone={better ? 'good' : 'warn'} style={s.shrink}>{text}</Text>
       </View>
       {move && (
-        <Text kind="label" tone="muted" center>
+        <Text kind="label" tone="onPanel" center>
           {categoryOf(move.category).label} moved most, {move.difference < 0 ? 'down' : 'up'} {money(Math.abs(move.difference))}
         </Text>
       )}
@@ -265,11 +257,11 @@ function WhereItWent({ slices, name }: { slices: Slice<CategoryId>[]; name: stri
 function InAndOut({ month, spent }: { month: string; spent: number }) {
   const s = useStyles();
   const { color } = useTheme();
-  const { incomes, today, money, convert } = useLedger();
+  const { earnings, today, money, convert } = useLedger();
   const end = month === monthOf(today) ? today : lastDay(month);
   const came = useMemo(
-    () => sum(arrivals(incomes, firstDay(month), end, convert)),
-    [incomes, month, end, convert],
+    () => sum(arrivals(earnings, firstDay(month), end, convert)),
+    [earnings, month, end, convert],
   );
   if (came === 0) return null;
 
@@ -279,7 +271,7 @@ function InAndOut({ month, spent }: { month: string; spent: number }) {
     <>
       <SectionTitle title="In and out" />
       <Card style={s.paid}>
-        {([['Came in', came, color.good], ['Went out', spent, color.violet]] as const).map(([label, amount, fill]) => (
+        {([['Came in', came, color.orange], ['Went out', spent, color.violet]] as const).map(([label, amount, fill]) => (
           <View key={label} style={s.method} accessible accessibilityLabel={`${label}, ${money(amount)}`}>
             <View style={s.sliceTop}>
               <Text kind="strong" style={s.fill}>{label}</Text>
@@ -326,13 +318,13 @@ function HowYouPaid({ slices }: { slices: Slice[] }) {
 
 function GoodToKnow({ entries, month }: { entries: Entry[]; month: string }) {
   const s = useStyles();
-  const { money, today } = useLedger();
+  const { money, about, today } = useLedger();
   const days = Number((month === monthOf(today) ? today : lastDay(month)).slice(8));
   const largest = entries.reduce((a, b) => (b.amount > a.amount ? b : a));
   const [often] = groupBy(entries, (e) => plainName(e.name)).sort((a, b) => b.entries.length - a.entries.length);
 
   const facts = [
-    { label: 'Each day, on average', value: money(sum(entries) / days) },
+    { label: 'Each day, on average', value: about(sum(entries) / days) },
     { label: 'Largest', value: `${largest.name}, ${money(largest.amount)}` },
     ...(often.entries.length > 1
       ? [{ label: 'Most often', value: `${often.entries[0].name}, ${often.entries.length} times` }]
@@ -406,14 +398,7 @@ function Send({ entries, month, versus, pdf: { make, busy, problem } }: {
 const useStyles = themed((t) => ({
   fill: { flex: 1 },
   shrink: { flexShrink: 1 },
-  page: { flex: 1, backgroundColor: t.color.page },
-  scroll: { flexGrow: 1, backgroundColor: t.color.card },
-  top: { paddingHorizontal: GUTTER, paddingBottom: 12 },
   bars: { marginTop: 22 },
-  sheet: {
-    flexGrow: 1, paddingHorizontal: GUTTER, paddingTop: 18, backgroundColor: t.color.page,
-    borderTopLeftRadius: radius.xl, borderTopRightRadius: radius.xl,
-  },
   ring: { alignItems: 'center', marginVertical: 16 },
   slice: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 68, paddingVertical: 10 },
   line: { borderBottomWidth: 1, borderBottomColor: t.color.line },
@@ -421,9 +406,12 @@ const useStyles = themed((t) => ({
   percent: { minWidth: 38, textAlign: 'right' },
   inside: { marginLeft: 8, paddingLeft: 12, borderLeftWidth: 3, borderLeftColor: t.color.line },
   more: { minHeight: 48, justifyContent: 'center' },
-  versus: { alignItems: 'center', gap: 4, marginTop: 6 },
-  versusLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  year: { flexDirection: 'row', gap: 8, minHeight: 48, marginTop: 6, alignItems: 'center', justifyContent: 'center' },
+  versus: { alignItems: 'center', gap: 8, marginTop: 6 },
+  versusLine: {
+    flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, paddingVertical: 7, borderRadius: radius.pill,
+    backgroundColor: t.color.card,
+  },
+  year: { flexDirection: 'row', gap: 8, minHeight: 48, marginTop: 6, marginBottom: -12, alignItems: 'center', justifyContent: 'center' },
   paid: { gap: 18 },
   method: { gap: 10 },
   facts: { gap: 16 },

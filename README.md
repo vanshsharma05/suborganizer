@@ -1,7 +1,8 @@
 # SubOrganizer
 
 A money app for Android and iPhone: what you spend, what repeats, what comes in,
-and which friend still owes you. Live on
+and which friend still owes you. One number on the first screen says what is free to
+spend today. Live on
 [Google Play](https://play.google.com/store/apps/details?id=com.suborganizer.app)
 and the [App Store](https://apps.apple.com/app/id6798237513).
 
@@ -44,10 +45,15 @@ frontend/
     api.ts             the only file that talks to the database
     snapshot.ts        the copy on the phone, so the app opens without signal
     month.ts           totals, comparisons and groups for a month
-    cash-flow.ts       left to spend, and what happens next
+    cash-flow.ts       every payment still to come, in order
+    ahead.ts           what is left on each day ahead, and so what is free today
     loans.ts           who owes what, and how a part payment is split
     income.ts          when a salary or other income arrives
     wallet.ts          what is in cash and each bank, and owed on each card
+    cards.ts           which bill a card payment is on, and what each bill needs
+    understand.ts      "Lunch 250 gpay", or a payment screenshot, into an entry
+    checks.ts          what does not add up, and the question to ask about it
+    history.ts         what changed, in words, for undoing it
     cycles.ts          when a subscription is next paid
     savings.ts         the savings tips
     entitlements.ts    what is free and what is Pro
@@ -69,6 +75,10 @@ what makes them testable.
 **Dates are days, not moments.** Go through [dates.ts](frontend/src/dates.ts).
 `new Date('2026-12-29')` is midnight in London, which is a different day in half
 the world.
+
+**Money is counted in one place.** Balances come from `wallet.ts` and free money
+from `ahead.ts`. A transfer, a repayment and a card bill are not spending, and a
+new kind of entry has to say which of these it is.
 
 **The first screen never waits for the network.** It draws from the copy on the
 phone, then refreshes. Waiting for a request there leaves people on a blank

@@ -3,7 +3,7 @@ import type { Expense, Income, Loan, Subscription, Transfer } from './api';
 import { monthFlow, nextMoves } from './cash-flow';
 import { arrivals, incomeDates } from './income';
 import { buildEntries } from './month';
-import type { PaymentMethod } from './payment-methods';
+import { newMethod, type PaymentMethod } from './payment-methods';
 import { pockets, worth } from './wallet';
 
 const TODAY = '2026-12-29';
@@ -11,11 +11,11 @@ const same = (n: number): number => n;
 
 const salary = (over: Partial<Income> = {}): Income => ({
   id: 'salary', name: 'Salary', amount: 62000, currency: 'INR', starts_on: '2026-10-31', repeats: 'monthly',
-  ended_on: null, payment_method: 'Bank', created_at: '2026-10-31T10:00:00Z', ...over,
+  ended_on: null, sure: true, excluded: false, payment_method: 'Bank', created_at: '2026-10-31T10:00:00Z', ...over,
 });
 const loan = (over: Partial<Loan> = {}): Loan => ({
   id: 'l', person: 'Rahul', direction: 'lent', amount: 5000, currency: 'INR', given_on: '2026-12-10',
-  due_on: '2027-01-05', payment_method: 'Cash', created_at: '2026-12-10T10:00:00Z', repayments: [], ...over,
+  due_on: '2027-01-05', note: null, closed_on: null, payment_method: 'Cash', created_at: '2026-12-10T10:00:00Z', repayments: [], ...over,
 });
 const sub = (over: Partial<Subscription> = {}): Subscription => ({
   id: 'netflix', name: 'Netflix', amount: 649, currency: 'INR', billing_cycle: 'monthly', category: 'Entertainment',
@@ -24,7 +24,7 @@ const sub = (over: Partial<Subscription> = {}): Subscription => ({
 });
 const spend = (over: Partial<Expense> = {}): Expense => ({
   id: 'e', user_id: 'u', merchant: 'Lunch', amount: 200, currency: 'INR', spent_on: TODAY, category: 'Food',
-  payment_method: 'Cash', for_work: false, notes: null, created_at: `${TODAY}T12:00:00Z`, ...over,
+  payment_method: 'Cash', for_work: false, excluded: false, posted_on: null, message_id: null, notes: null, created_at: `${TODAY}T12:00:00Z`, ...over,
 });
 
 describe('incomeDates', () => {
@@ -101,8 +101,7 @@ describe('nextMoves', () => {
 
 describe('pockets', () => {
   const method = (label: string, kind: PaymentMethod['kind'], balance: number | null = null, over: Partial<PaymentMethod> = {}): PaymentMethod => ({
-    id: label, label, kind, balance, balance_at: balance === null ? null : `${TODAY}T10:00:00Z`,
-    due_day: null, bank_id: null, ...over,
+    ...newMethod(label, kind), balance, balance_at: balance === null ? null : `${TODAY}T10:00:00Z`, ...over,
   });
   const all = (methods: PaymentMethod[], over: object = {}) => pockets(methods, {
     expenses: [], subs: [], changes: [], loans: [], incomes: [], transfers: [], today: '2026-12-31', convert: same, ...over,
@@ -172,18 +171,18 @@ describe('pockets', () => {
       expect(all([bank, visa], { transfers: [move('Bank', 'Visa', 1000)] })[1]).toMatchObject({ now: 2000, due: '2027-01-05' });
     });
     it('is due on the last day of a short month', () => {
-      const card = method('Visa', 'card', 3000, { due_day: 31 });
+      const card = method('Visa', 'card', 3000, { due_day: 31, balance_at: '2027-02-10T10:00:00Z' });
       expect(all([card], { today: '2027-02-10' })[0].due).toBe('2027-02-28');
     });
     it('shows up in what is next', () => {
       const moves = nextMoves({
         subs: [], incomes: [], loans: [], pockets: all([visa]), today: TODAY, until: '2027-01-10', convert: same,
       });
-      expect(moves).toEqual([{ kind: 'bill', id: 'b:Visa', on: '2027-01-05', amount: -3000, card: 'Visa' }]);
+      expect(moves).toMatchObject([{ kind: 'bill', on: '2027-01-05', amount: -3000, card: 'Visa' }]);
     });
     it('is kept apart from what someone has', () => {
       const paidTooMuch = method('Amex', 'card', -200);
-      expect(worth(all([bank, method('Cash', 'cash', 500), visa, paidTooMuch]))).toEqual({ have: 10500, owe: 3000 });
+      expect(worth(all([bank, method('Cash', 'cash', 500), visa, paidTooMuch]))).toMatchObject({ have: 10500, owe: 3000 });
     });
   });
 });

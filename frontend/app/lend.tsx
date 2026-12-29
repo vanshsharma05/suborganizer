@@ -21,6 +21,8 @@ import { usePopup } from '@/src/popup';
 import { FONT, MAX_FONT_SCALE, Text } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
 import { Button, Empty, Header, IconButton, Notice, Screen, useClose } from '@/src/ui';
+import { useCheck } from '@/src/use-check';
+import { keptApart } from '@/src/wallet';
 
 /** Opens the right record before the form exists, so it never starts blank. */
 export default function Lend() {
@@ -60,8 +62,9 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
   // On a short phone the whole sentence still has to fit above the keys.
   const short = useWindowDimensions().height < 740;
   const close = useClose();
-  const { loans, methods, currency, today, saveLoan, removeLoan } = useLedger();
+  const { loans, methods, currency, today, saveLoan, removeLoan, putBack } = useLedger();
   const { ask, done } = usePopup();
+  const check = useCheck();
   const lent = direction === 'lent';
 
   const [name, setName] = useState(from?.person ?? person ?? '');
@@ -94,6 +97,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
       if (due && (await getNotifPermission()) === 'askable') await requestNotifPermission();
       await saveLoan(from?.id ?? null, {
         person: name.trim(), direction, amount, currency: unit, given_on: given, due_on: due, payment_method: method,
+        note: from?.note ?? null, closed_on: from?.closed_on ?? null,
       });
       done('Saved');
       close();
@@ -107,7 +111,10 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
     Keyboard.dismiss();
     if (name.trim() === '') return setStep('who');
     if (!(amount > 0)) return setStep('amount');
-    if (step === 'when') return void save();
+    if (step === 'when') {
+      if (from) return void save();
+      return check({ kind: direction, amount, name: name.trim(), on: given, due, method, to: null, category: 'Other' }, () => void save());
+    }
     setStep(STEPS[STEPS.indexOf(step) + 1]);
   };
 
@@ -123,7 +130,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
         label: 'Delete',
         onPress: () => {
           removeLoan(from.id).then(() => {
-            done('Deleted', 'deleted');
+            done('Deleted', 'deleted', () => putBack('loans', from.id));
             close();
           }, (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
         },
@@ -216,7 +223,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
               <>
                 <Text kind="heading" tone="onNight">How was it paid?</Text>
                 <Options
-                  options={methods.map((m) => ({ label: m.label, on: m.label === method }))}
+                  options={methods.filter((m) => !keptApart(m)).map((m) => ({ label: m.label, on: m.label === method }))}
                   onPick={(label) => {
                     setMethod(label);
                     setStep('when');

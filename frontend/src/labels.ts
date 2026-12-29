@@ -27,6 +27,9 @@ export const longDay = (iso: string, today: string): string =>
 /** "15 Dec". */
 export const shortDay = (iso: string): string => pretty(iso, 'd MMM');
 
+/** "Dec 2026". */
+export const shortMonthYear = (iso: string): string => pretty(iso, 'MMM yyyy');
+
 /** "December", or "December 2025" for another year or when `today` is blank. */
 export function monthName(month: string, today: string): string {
   return pretty(`${month}-01`, month.slice(0, 4) === today.slice(0, 4) ? 'MMMM' : 'MMMM yyyy');

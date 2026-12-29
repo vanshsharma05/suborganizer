@@ -5,7 +5,7 @@ import { monthReportHtml, statementHtml, workClaimHtml } from './report-pdf';
 
 const entry = (over: Partial<Entry> = {}): Entry => ({
   id: 'e:1', kind: 'expense', sourceId: '1', name: 'Swiggy', amount: 300, category: 'Food',
-  method: 'GPay', forWork: false, on: '2026-12-10', ...over,
+  method: 'GPay', forWork: false, counted: true, on: '2026-12-10', ...over,
 });
 
 const base = { period: 'December 2026', person: 'Asha', money: (n: number) => `₹${n}` };
@@ -54,7 +54,7 @@ describe('workClaimHtml', () => {
 describe('statementHtml', () => {
   const loan: Loan = {
     id: 'l', person: 'Rahul', direction: 'lent', amount: 5000, currency: 'INR', given_on: '2026-12-01',
-    due_on: null, payment_method: 'Cash', created_at: '',
+    due_on: null, note: null, closed_on: null, payment_method: 'Cash', created_at: '',
     repayments: [{ id: 'r', amount: 2000, paid_on: '2026-12-10', payment_method: 'GPay', created_at: '' }],
   };
   const html = (over: Partial<Loan> = {}) =>

@@ -5,12 +5,14 @@
  */
 
 import type { Income, Loan, Subscription } from './api';
+import type { Bill } from './cards';
 import { shiftISODate } from './dates';
 import { arrivals, type Arrival } from './income';
 import { openDebts, type Debt } from './loans';
 import { firstDay, lastDay, monthOf, sum, type Entry } from './month';
 import { upcomingCharges, type Charge } from './upcoming';
-import type { Pocket } from './wallet';
+import { methodLabel } from './payment-methods';
+import { isCredit, type Pocket } from './wallet';
 
 type Convert = (amount: number, currency: string | undefined) => number;
 
@@ -79,14 +81,18 @@ export function monthFlow({ entries, subs, incomes, loans, today, convert }: {
 
 /** One thing about to happen to someone's money. */
 export type Move =
-  | { kind: 'charge'; id: string; on: string; amount: number; charge: Charge }
+  /** `card` is the credit card it goes on, which is paid for later. */
+  | { kind: 'charge'; id: string; on: string; amount: number; charge: Charge; card: string | null }
   | { kind: 'income'; id: string; on: string; amount: number; arrival: Arrival }
   | { kind: 'debt'; id: string; on: string; amount: number; debt: Debt }
-  | { kind: 'bill'; id: string; on: string; amount: number; card: string };
+  | { kind: 'bill'; id: string; on: string; amount: number; card: string; cardId: string; bill: Bill };
+
+/** What a bill will come to by the day it is due. */
+const comesTo = (bill: Bill): number => bill.left + bill.coming;
 
 /**
  * Everything going out and coming in between two days, soonest first. A debt
- * that is already late sits on today, because that is when to act on it.
+ * or a bill that is already late sits on today, because that is when to act on it.
  */
 export function nextMoves({ subs, incomes, loans, pockets, today, until, convert }: {
   subs: readonly Subscription[];
@@ -97,11 +103,13 @@ export function nextMoves({ subs, incomes, loans, pockets, today, until, convert
   until: string;
   convert: Convert;
 }): Move[] {
+  const cards = new Set(pockets.filter((p) => isCredit(p.method) && p.now !== null).map((p) => p.method.label));
+  const onCard = (label: string): string | null => (cards.has(label) ? label : null);
   const debts = [...openDebts(loans, 'lent', today, convert), ...openDebts(loans, 'borrowed', today, convert)];
   const moves: Move[] = [
     ...upcomingCharges(subs, today, until).map((charge): Move => ({
       kind: 'charge', id: `c:${charge.sub.id}:${charge.on}`, on: charge.on, charge,
-      amount: -convert(charge.sub.amount, charge.sub.currency),
+      amount: -convert(charge.sub.amount, charge.sub.currency), card: onCard(methodLabel(charge.sub.payment_method)),
     })),
     ...arrivals(incomes, today, until, convert).map((arrival): Move => ({
       kind: 'income', id: `i:${arrival.id}`, on: arrival.on, amount: arrival.amount, arrival,
@@ -110,9 +118,12 @@ export function nextMoves({ subs, incomes, loans, pockets, today, until, convert
       kind: 'debt', id: `d:${debt.direction}:${debt.key}`, on: debt.due! < today ? today : debt.due!, debt,
       amount: debt.direction === 'lent' ? debt.amount : -debt.amount,
     })),
-    ...pockets.flatMap(({ method, now, due }): Move[] => (due && now && due <= until
-      ? [{ kind: 'bill', id: `b:${method.id}`, on: due, amount: -now, card: method.label }]
-      : [])),
+    ...pockets.flatMap(({ method, bills }) => bills
+      .filter((bill) => bill.due !== null && bill.due <= until && comesTo(bill) > 0)
+      .map((bill): Move => ({
+        kind: 'bill', id: `b:${method.id}:${bill.closes}`, on: bill.due! < today ? today : bill.due!,
+        amount: -comesTo(bill), card: method.label, cardId: method.id, bill,
+      }))),
   ];
   return moves.sort((a, b) => a.on.localeCompare(b.on));
 }

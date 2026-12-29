@@ -29,6 +29,8 @@ export type Entry = {
   /** As shown to people; see payment-methods.ts. */
   method: string;
   forWork: boolean;
+  /** False when its owner left it out, or it was paid with someone else's money. */
+  counted: boolean;
   /** `YYYY-MM-DD`. */
   on: string;
   domain?: string | null;
@@ -92,7 +94,7 @@ export function chargesOf(
     fromISO: shiftISODate(firstDay(monthOf(added)), -1),
     todayISO: today,
   })
-    .filter((on) => (!freeUntil || on >= freeUntil) && (!sub.ended_on || on < sub.ended_on))
+    .filter((on) => (!freeUntil || on >= freeUntil) && (!sub.ended_on || on < sub.ended_on) && (!sub.last_on || on <= sub.last_on))
     .map((on) => ({ on, amount: amountOn(on, sub.amount, own) }));
 }
 
@@ -109,7 +111,7 @@ export function savedByCancelling(
   let amount = 0;
   let count = 0;
   for (const sub of subs) {
-    if (sub.status !== 'cancelled' || !sub.ended_on) continue;
+    if (sub.status !== 'cancelled' || !sub.ended_on || sub.last_on) continue;
     count += 1;
     const missed = chargeDates({
       nextRenewalISO: sub.next_renewal,
@@ -146,10 +148,13 @@ export function buildEntries(input: {
   expenses: readonly Expense[];
   subs: readonly Subscription[];
   changes: readonly PriceChange[];
+  /** Names of the places that hold other people's money. */
+  notMine?: ReadonlySet<string>;
   today: string;
   convert: Convert;
 }): Entry[] {
-  const { expenses, subs, changes, today, convert } = input;
+  const { expenses, subs, changes, notMine, today, convert } = input;
+  const own = (method: string): boolean => !notMine?.has(method);
 
   const written: Entry[] = expenses.map((e) => ({
     id: `e:${e.id}`,
@@ -160,6 +165,7 @@ export function buildEntries(input: {
     category: categoryOf(e.category).id,
     method: methodLabel(e.payment_method),
     forWork: e.for_work,
+    counted: !e.excluded && own(methodLabel(e.payment_method)),
     on: e.spent_on,
   }));
 
@@ -177,6 +183,7 @@ export function buildEntries(input: {
         category: categoryOf(sub.category).id,
         method: methodLabel(sub.payment_method),
         forWork: sub.for_work === true,
+        counted: own(methodLabel(sub.payment_method)),
         on,
         domain: sub.domain,
         brandColor: sub.brand_color,
@@ -228,7 +235,7 @@ export function monthTotals(
   return months.map((month) => ({ month, amount: totals.get(month) ?? 0 }));
 }
 
-export type Comparison = {
+type Comparison = {
   /** This month minus last month. Negative means less was spent. */
   difference: number;
   previousMonth: string;
@@ -276,19 +283,4 @@ export function biggestMove(
     if (!best || Math.abs(difference) > Math.abs(best.difference)) best = { category: id, difference };
   }
   return best && Math.abs(best.difference) >= 1 ? best : null;
-}
-
-/**
- * Things bought often enough to offer again with one tap, most frequent first.
- * The amount, category and method come from the latest time.
- */
-export function frequentSpends(entries: readonly Entry[], limit: number): Entry[] {
-  return groupBy(
-    entries.filter((e) => e.kind === 'expense'),
-    (e) => plainName(e.name),
-  )
-    .filter((g) => g.key !== '' && g.entries.length > 1)
-    .sort((a, b) => b.entries.length - a.entries.length)
-    .slice(0, limit)
-    .map((g) => g.entries[0]);
 }

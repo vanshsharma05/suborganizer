@@ -12,8 +12,9 @@ type Convert = (amount: number, currency: string | undefined) => number;
 /** Paise left over from splitting an amount are not a debt. */
 const round = (amount: number): number => Math.round(amount * 100) / 100;
 
-/** What is still to be given back, in the loan's own currency. */
+/** What is still to be given back, in the loan's own currency. Nothing, once given up on. */
 export function owedOn(loan: Loan): number {
+  if (loan.closed_on) return 0;
   const back = loan.repayments.reduce((n, r) => n + r.amount, 0);
   return Math.max(0, round(loan.amount - back));
 }
@@ -102,4 +103,28 @@ export function reminderText(debt: Debt, money: (n: number) => string, day: (iso
       ? `It was due on ${day(debt.due)}. Could you send it when you can?`
       : `It is due on ${day(debt.due)}.`;
   return `Hi ${debt.name}, a small reminder about the ${money(debt.amount)}${since}. ${when} Thank you!`;
+}
+
+/**
+ * The person a typed name most likely means. "Priya" finds "Priya Sharma", and
+ * "rahl" finds "Rahul", but only when nobody else fits as well.
+ */
+export function findPerson<T extends { key: string }>(people: readonly T[], typed: string): T | null {
+  const wanted = personKey(typed);
+  if (wanted === '') return null;
+  const exact = people.find((p) => p.key === wanted);
+  if (exact) return exact;
+  const first = wanted.split(' ')[0];
+  const near = people.filter((p) => p.key.split(' ')[0] === first || (first.length > 3 && isTypo(first, p.key.split(' ')[0])));
+  return near.length === 1 ? near[0] : null;
+}
+
+/** One letter wrong, missing, extra, or two swapped. */
+export function isTypo(a: string, b: string): boolean {
+  if (a === b || Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i += 1;
+  const rest = (x: string, skip: number): string => x.slice(i + skip);
+  return rest(a, 1) === rest(b, 1) || rest(a, 1) === rest(b, 0) || rest(a, 0) === rest(b, 1)
+    || (a[i] === b[i + 1] && a[i + 1] === b[i] && rest(a, 2) === rest(b, 2));
 }

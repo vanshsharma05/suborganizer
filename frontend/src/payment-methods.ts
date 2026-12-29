@@ -12,6 +12,9 @@ export const METHOD_KINDS = [
   { id: 'card', label: 'Card', icon: 'card' },
   { id: 'bank', label: 'Bank', icon: 'business' },
   { id: 'wallet', label: 'Wallet', icon: 'wallet' },
+  { id: 'savings', label: 'Savings', icon: 'leaf' },
+  { id: 'invested', label: 'Investment', icon: 'trending-up' },
+  { id: 'held', label: 'Not mine', icon: 'people' },
 ] as const;
 
 export type MethodKind = (typeof METHOD_KINDS)[number]['id'];
@@ -28,20 +31,37 @@ export type PaymentMethod = {
   balance_at: string | null;
   /** The day of the month a card's bill is due. */
   due_day: number | null;
-  /** The bank a UPI app or debit card pays from. */
+  /** The bank a UPI app or debit card pays from, or where held money sits. */
   bank_id: string | null;
+  /** The day of the month a card's bill is made. */
+  statement_day: number | null;
+  credit_limit: number | null;
+  /** How much of `balance` was on the last bill, and the least it accepts. */
+  billed: number | null;
+  min_due: number | null;
+  /** What was put into an investment. Its value today is the balance. */
+  cost: number | null;
 };
 
 /** What can be changed about one after it was added. */
-export type MethodPatch = Partial<Pick<PaymentMethod, 'balance' | 'due_day' | 'bank_id'>>;
+export type MethodPatch = Partial<Omit<PaymentMethod, 'id' | 'label' | 'kind' | 'balance_at'>>;
+
+/** One nobody has said anything about yet. */
+export const newMethod = (label: string, kind: MethodKind): PaymentMethod => ({
+  id: label, label, kind, balance: null, balance_at: null, due_day: null, bank_id: null,
+  statement_day: null, credit_limit: null, billed: null, min_due: null, cost: null,
+});
 
 /** What everyone starts with. */
 export const STARTER_METHODS: readonly Pick<PaymentMethod, 'label' | 'kind'>[] = [
   { label: 'Cash', kind: 'cash' },
   { label: 'Bank', kind: 'bank' },
   { label: 'UPI', kind: 'upi' },
-  { label: 'Card', kind: 'card' },
 ];
+
+/** The names most people in India would type, so they can tap instead. */
+export const COMMON_BANKS = ['SBI', 'HDFC Bank', 'ICICI Bank', 'Axis Bank', 'Kotak', 'PNB', 'Bank of Baroda', 'Canara Bank'] as const;
+export const COMMON_CARDS = ['HDFC card', 'SBI card', 'ICICI card', 'Axis card', 'Amex', 'Kotak card'] as const;
 
 export const NO_METHOD = 'Not noted';
 
@@ -84,7 +104,7 @@ export function guessKind(label: string): MethodKind | null {
   if (/cash/i.test(label)) return 'cash';
   if (/upi|g\s?pay|google pay|phonepe|bhim|paytm/i.test(label)) return 'upi';
   if (/card|visa|master|rupay|amex/i.test(label)) return 'card';
-  if (/bank|neft|imps/i.test(label)) return 'bank';
+  if (/bank|neft|imps|\bsbi\b|\bpnb\b/i.test(label)) return 'bank';
   if (/wallet|paypal/i.test(label)) return 'wallet';
   return null;
 }

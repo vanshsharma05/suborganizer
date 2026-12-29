@@ -11,7 +11,7 @@ import { lastDay, monthOf } from './month';
 /** The stored category name for the whole-month budget. */
 export const WHOLE_MONTH = '*';
 
-export type BudgetPosition = {
+type BudgetPosition = {
   /** Spent as a share of the budget. Goes past 1 when over. */
   used: number;
   /** How much of the month has gone, 0 to 1. */

@@ -10,6 +10,7 @@ import { CURRENCIES } from '@/src/currency';
 import { toCSV } from '@/src/export-data';
 import { Dawn } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
+import { canLock, useLock } from '@/src/lock';
 import { Press } from '@/src/motion';
 import {
   getNotifPermission, hasDailyNote, requestNotifPermission, rescheduleReminders, setDailyNote,
@@ -47,8 +48,9 @@ export default function Profile() {
   const { color, choice, choose } = useTheme();
   const router = useRouter();
   const { user, logout, refreshUser } = useAuth();
-  const { subs, methods, budgets, incomes, loans, currency, money, convert } = useLedger();
-  const { ask } = usePopup();
+  const { subs, methods, pockets, budgets, incomes, loans, currency, money, convert } = useLedger();
+  const { ask, done } = usePopup();
+  const { on: lockOn, change: changeLock } = useLock();
   const { pro, canSell, refresh } = usePurchases();
   const [paying, setPaying] = useState(false);
   const [working, setWorking] = useState<'currency' | 'export' | 'restore' | 'delete' | null>(null);
@@ -78,7 +80,7 @@ export default function Profile() {
 
   const download = (): Promise<void> => run('export', async () => {
     const [expenses, transfers] = await Promise.all([listExpenses(EVERYTHING), listTransfers(EVERYTHING)]);
-    await shareCsv(toCSV({ subs, incomes, loans, expenses, transfers }), 'SubOrganizer data');
+    await shareCsv(toCSV({ subs, incomes, loans, expenses, transfers, pockets, currency }), 'SubOrganizer data');
   });
 
   const restore = (): Promise<void> => run('restore', async () => {
@@ -91,6 +93,18 @@ export default function Profile() {
       stay: 'OK',
     });
   });
+
+  const toggleLock = async (on: boolean): Promise<void> => {
+    if (on && !(await canLock())) {
+      return ask({
+        title: 'Your phone has no screen lock',
+        body: 'Set a PIN, fingerprint or face in your phone settings first. The app uses the same one.',
+        icon: 'lock-open',
+        stay: 'OK',
+      });
+    }
+    if (await changeLock(on)) done(on ? 'Lock is on' : 'Lock is off');
+  };
 
   const signOut = (): void => {
     ask({
@@ -161,6 +175,7 @@ export default function Profile() {
         <PickRow icon="wallet-outline" label="Wallet" value={`${methods.length} saved`} onPress={() => router.push('/wallet')} testID="profile-wallet" />
         <PickRow icon="arrow-down-outline" label="Money coming in" onPress={() => router.push('/money-in')} testID="profile-income" />
         <PickRow icon="flag-outline" label="Budgets" value={whole ? money(convert(whole.amount, whole.currency)) : 'Not set'} onPress={() => router.push('/budgets')} testID="profile-budgets" />
+        <PickRow icon="trending-down-outline" label="Days ahead" onPress={() => router.push('/ahead')} testID="profile-ahead" />
         <PickRow icon="leaf-outline" label="Save money" onPress={() => router.push('/savings')} last />
       </Card>
       <View style={s.setting}>
@@ -185,6 +200,16 @@ export default function Profile() {
         value={choice}
         onChange={choose}
       />
+
+      <SectionTitle title="Safety" />
+      <Card style={s.list}>
+        <PickRow
+          icon="lock-closed-outline"
+          label="Ask for my fingerprint or face"
+          right={<Toggle on={lockOn} onChange={(on) => void toggleLock(on)} label="App lock" />}
+        />
+        <PickRow icon="time-outline" label="Undo a change" onPress={() => router.push('/history')} last testID="profile-history" />
+      </Card>
 
       <SectionTitle title="Help and data" />
       <Card style={s.list}>

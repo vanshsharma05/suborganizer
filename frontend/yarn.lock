@@ -4055,6 +4055,18 @@ expo-iap@4.7.2:
   resolved "https://registry.yarnpkg.com/expo-iap/-/expo-iap-4.7.2.tgz#e39f68c249017799a432553044c4159a7ec51fd8"
   integrity sha512-V89q6m3mBop5Kyc1+abz3+hW1U1ysR1mjzvLK+LRmvVnm7preZcDHNuBzj99V5CEMbVKcbUYieibc9vc6HLb7A==
 
+expo-image-loader@~6.0.0:
+  version "6.0.0"
+  resolved "https://registry.yarnpkg.com/expo-image-loader/-/expo-image-loader-6.0.0.tgz#15230442cbb90e101c080a4c81e37d974e43e072"
+  integrity sha512-nKs/xnOGw6ACb4g26xceBD57FKLFkSwEUTDXEDF3Gtcu3MqF3ZIYd3YM+sSb1/z9AKV1dYT7rMSGVNgsveXLIQ==
+
+expo-image-picker@17.0.11:
+  version "17.0.11"
+  resolved "https://registry.yarnpkg.com/expo-image-picker/-/expo-image-picker-17.0.11.tgz#8f1537df946f7c19747ba9d0043ef7e3e8cb67dc"
+  integrity sha512-/apkoyukDvsCHHb9fzP+F34A1uQqSzUtYH/2P/xJACNEwq+mwEXjXvVU8bzlJq6ih0Qo1+tpVivIa7B9kYSwOQ==
+  dependencies:
+    expo-image-loader "~6.0.0"
+
 expo-image@3.0.11:
   version "3.0.11"
   resolved "https://registry.npmjs.org/expo-image/-/expo-image-3.0.11.tgz"
@@ -4081,6 +4093,13 @@ expo-linking@8.0.12, expo-linking@~8.0.12:
   integrity sha512-FpXeIpFgZuxihwT9lBo86YD3y6LphBuAhN680MMxm/Y7fmsc57vimn2d3vFu68VI0+Z9w457t494mu2wvlgWTQ==
   dependencies:
     expo-constants "~18.0.13"
+    invariant "^2.2.4"
+
+expo-local-authentication@17.0.9:
+  version "17.0.9"
+  resolved "https://registry.yarnpkg.com/expo-local-authentication/-/expo-local-authentication-17.0.9.tgz#8c29a870c448ccee156a4e53bf092758cbf0ac80"
+  integrity sha512-Ro2m6JJ7ebaDCMsnh6CeXKqXUdK5xP2lnrJlAopUO2DGqX5693BWC14ANFihFWL6qEV7IIV4hGpdU5RYyBCbuQ==
+  dependencies:
     invariant "^2.2.4"
 
 expo-manifests@~1.0.11:
@@ -4187,6 +4206,11 @@ expo-system-ui@6.0.9:
   dependencies:
     "@react-native/normalize-colors" "0.81.5"
     debug "^4.3.2"
+
+expo-text-extractor@2.0.0:
+  version "2.0.0"
+  resolved "https://registry.yarnpkg.com/expo-text-extractor/-/expo-text-extractor-2.0.0.tgz#64a872185f8c08830e00034ffd229344828e5851"
+  integrity sha512-HgB3YwPreQWZ2A/zg3bW4mj1yaSXoM3ttCVswSvablSzJ7Qj6txYe9LnBh8cHVCyJsgOhr9ndj0Gsq8hmYUaiA==
 
 expo-updates-interface@~2.0.0:
   version "2.0.0"

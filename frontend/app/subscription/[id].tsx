@@ -7,12 +7,13 @@ import type { Subscription } from '@/src/api';
 import { CancelSheet } from '@/src/cancel-sheet';
 import { categoryOf, type CategoryId } from '@/src/categories';
 import { CURRENCIES, fmtMoney } from '@/src/currency';
-import { anchorDayOf, monthlyEquivalent, type BillingCycle } from '@/src/cycles';
+import { anchorDayOf, currentRenewal, monthlyEquivalent, type BillingCycle } from '@/src/cycles';
 import { shiftISODate } from '@/src/dates';
 import { DateSheet } from '@/src/date-sheet';
 import { guessCategory } from '@/src/guess-category';
+import { lastPayment, MOST_LEFT, paymentsLeft } from '@/src/instalments';
 import { AmountSheet } from '@/src/keypad';
-import { fullDay } from '@/src/labels';
+import { fullDay, shortMonthYear } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { chargesOf } from '@/src/month';
 import { Press } from '@/src/motion';
@@ -23,7 +24,7 @@ import { searchServices, serviceNamed, type Service } from '@/src/services';
 import { Text } from '@/src/text';
 import { radius, themed, useTheme } from '@/src/theme';
 import {
-  BrandIcon, Button, Card, Chip, Empty, Field, Header, IconButton, Notice, Screen, Segmented,
+  BrandIcon, Button, Card, Chip, Empty, Field, Header, IconButton, Notice, Screen, Segmented, Sheet,
   Toggle, useClose,
 } from '@/src/ui';
 
@@ -99,7 +100,7 @@ function NewSubscription({ start }: { start?: Service }) {
             testID={`service-${x.name}`}
           >
             <BrandIcon name={x.name} domain={x.domain} category={x.category} size={54} />
-            <Text kind="small" center numberOfLines={2} maxFontSizeMultiplier={1.1}>{x.name}</Text>
+            <Text kind="small" center numberOfLines={x.name.includes(' ') ? 2 : 1} adjustsFontSizeToFit maxFontSizeMultiplier={1.1}>{x.name}</Text>
           </Press>
         ))}
       </View>
@@ -114,7 +115,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
   const { color } = useTheme();
   const leave = useClose();
   const {
-    methods, changes, expenses, currency: own, today, saveSub, removeSub, setSubStatus,
+    methods, changes, expenses, currency: own, today, saveSub, removeSub, setSubStatus, putBack,
   } = useLedger();
   const { ask, done } = usePopup();
 
@@ -133,12 +134,14 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
       trial: sub?.is_trial ? sub.trial_ends ?? null : null,
       forWork: sub?.for_work ?? false,
       notes: sub?.notes ?? '',
+      /** Payments still to make, or null when it goes on until cancelled. */
+      left: sub ? paymentsLeft(sub, today) : null,
     };
   });
 
   const [form, setForm] = useState(first);
   const set = (patch: Partial<typeof first>): void => setForm((f) => ({ ...f, ...patch }));
-  const [sheet, setSheet] = useState<'amount' | 'next' | 'trial' | null>(sub ? null : 'amount');
+  const [sheet, setSheet] = useState<'amount' | 'next' | 'trial' | 'end' | null>(sub ? null : 'amount');
   const [cancelling, setCancelling] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -160,18 +163,27 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
   };
 
   /** Runs a change and leaves, or stays and says what went wrong. */
-  const finish = async (work: () => Promise<void>, said = 'Saved'): Promise<void> => {
+  const finish = async (work: () => Promise<void>, said = 'Saved', undo?: () => Promise<void>): Promise<void> => {
     setBusy(true);
     setProblem(null);
     try {
       await work();
-      done(said, said === 'Deleted' ? 'deleted' : 'saved');
+      done(said, said === 'Deleted' ? 'deleted' : 'saved', undo);
       leave();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : 'Could not save that.');
       setBusy(false);
     }
   };
+
+  // Kept unless the date was changed: something billed on the 31st sits on
+  // the 28th in February, and that must not become its new day.
+  const anchor = sub && form.next === sub.next_renewal ? sub.anchor_day ?? anchorDayOf(form.next) : anchorDayOf(form.next);
+  const sameEnd = form.left === first.left && form.next === first.next && form.cycle === first.cycle;
+  const lastOn =
+    form.left === null ? null
+    : sub && sameEnd ? sub.last_on
+    : lastPayment(currentRenewal(form.next, form.cycle, today, anchor), form.cycle, anchor, form.left);
 
   const save = (): Promise<void> => finish(() => saveSub(sub?.id ?? null, {
     name: form.name.trim(),
@@ -180,11 +192,8 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
     billing_cycle: form.cycle,
     category: form.category,
     next_renewal: form.next,
-    // Kept unless the date was changed: something billed on the 31st sits on
-    // the 28th in February, and that must not become its new day.
-    anchor_day: sub && form.next === sub.next_renewal
-      ? sub.anchor_day ?? anchorDayOf(form.next)
-      : anchorDayOf(form.next),
+    anchor_day: anchor,
+    last_on: lastOn,
     domain,
     brand_color: sub?.brand_color ?? null,
     notes: form.notes.trim() || null,
@@ -205,7 +214,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
       icon: 'trash',
       danger: true,
       stay: 'Keep it',
-      answers: [{ label: 'Delete', onPress: () => void finish(() => removeSub(sub.id), 'Deleted') }],
+      answers: [{ label: 'Delete', onPress: () => void finish(() => removeSub(sub.id), 'Deleted', () => putBack('subscriptions', sub.id)) }],
     });
   };
 
@@ -241,8 +250,8 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
           <Animated.View entering={FadeIn.duration(250)} style={s.yearly}>
             <Text kind="strong" tone="accent" center>
               {form.cycle === 'yearly'
-                ? `${fmtMoney(monthly, form.currency)} a month`
-                : `${fmtMoney(monthly * 12, form.currency)} a year`}
+                ? `${fmtMoney(Math.round(monthly), form.currency)} a month`
+                : `${fmtMoney(Math.round(monthly * 12), form.currency)} a year`}
             </Text>
           </Animated.View>
         )}
@@ -267,6 +276,13 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
           value={fullDay(form.next)}
           onPress={() => setSheet('next')}
           testID="sub-next"
+        />
+        <PickRow
+          icon="flag-outline"
+          label="Payments left"
+          value={form.left === null ? 'It goes on' : form.left === 0 ? 'All paid' : `${form.left}, until ${shortMonthYear(lastOn!)}`}
+          onPress={() => setSheet('end')}
+          testID="sub-end"
         />
         <PickRow
           icon="gift-outline"
@@ -314,7 +330,9 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
         <View style={s.group}>
           {sub.status === 'active' ? (
             <>
-              <Button label="Cancel this subscription" look="danger" onPress={() => setCancelling(true)} disabled={busy} testID="sub-cancel" />
+              {form.left === null
+                ? <Button label="Cancel this subscription" look="danger" onPress={() => setCancelling(true)} disabled={busy} testID="sub-cancel" />
+                : <Button label="I finished paying it" look="soft" onPress={() => void finish(() => setSubStatus(sub.id, 'cancelled'))} disabled={busy} testID="sub-finished" />}
               <Button label="Pause it for now" look="plain" onPress={() => void finish(() => setSubStatus(sub.id, 'paused'))} disabled={busy} testID="sub-pause" />
             </>
           ) : (
@@ -335,6 +353,10 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
         }}
         onClose={() => setSheet(null)}
       />
+      <Sheet open={sheet === 'end'} onClose={() => setSheet(null)} title="How many payments are left?">
+        <Count value={form.left} onChange={(left) => set({ left })} />
+        <Button label="Done" onPress={() => setSheet(null)} testID="count-done" />
+      </Sheet>
       <DateSheet
         open={sheet === 'next'}
         value={form.next}
@@ -362,6 +384,32 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
   );
 }
 
+const USUAL = [3, 6, 9, 12, 18, 24] as const;
+
+/** For a phone on EMI or a loan, which stops by itself. */
+function Count({ value, onChange }: { value: number | null; onChange: (next: number | null) => void }) {
+  const s = useStyles();
+  const { color } = useTheme();
+  const step = (by: number): void => onChange(Math.min(MOST_LEFT, Math.max(1, (value ?? 0) + by)));
+  return (
+    <>
+      <View style={s.count}>
+        <Press quick onPress={() => step(-1)} disabled={(value ?? 0) <= 1} label="One fewer" style={s.step} testID="count-less">
+          <Ionicons name="remove" size={26} color={color.accent} />
+        </Press>
+        <Text kind="hero" center tone={value === null ? 'muted' : 'ink'} style={s.number}>{value ?? '∞'}</Text>
+        <Press quick onPress={() => step(1)} label="One more" style={s.step} testID="count-more">
+          <Ionicons name="add" size={26} color={color.accent} />
+        </Press>
+      </View>
+      <View style={s.chips}>
+        <Chip label="It goes on" selected={value === null} onPress={() => onChange(null)} testID="count-never" />
+        {USUAL.map((n) => <Chip key={n} label={String(n)} selected={value === n} onPress={() => onChange(n)} testID={`count-${n}`} />)}
+      </View>
+    </>
+  );
+}
+
 const useStyles = themed((t) => ({
   pickName: { marginTop: 8 },
   own: { marginTop: 12 },
@@ -375,4 +423,7 @@ const useStyles = themed((t) => ({
   group: { gap: 14, marginBottom: 20, marginTop: 4 },
   rows: { paddingVertical: 4, marginBottom: 20 },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  count: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 20 },
+  number: { minWidth: 120 },
+  step: { width: 58, height: 58, borderRadius: 29, alignItems: 'center', justifyContent: 'center', backgroundColor: t.color.tint },
 }));

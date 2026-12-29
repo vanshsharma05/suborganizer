@@ -9,7 +9,7 @@ import { sharePdf } from './share-files';
 /** Set once the free one has been used. See session-data.ts. */
 const FREE_PDF_KEY = 'pdf.free.v1';
 
-export type PdfKind = Extract<Want, 'report' | 'claim' | 'statement'>;
+type PdfKind = Extract<Want, 'report' | 'claim' | 'statement'>;
 
 export function usePdf(): {
   make: (kind: PdfKind, name: string, html: () => string) => Promise<void>;

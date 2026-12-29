@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Expense, Income, Loan, Subscription } from './api';
 import { toCSV } from './export-data';
+import { newMethod } from './payment-methods';
+import type { Pocket } from './wallet';
 
 const spend = (over: Partial<Expense> = {}): Expense => ({
   id: 'e1', user_id: 'u1', merchant: 'Swiggy', amount: 1200, currency: 'INR', spent_on: '2026-08-12',
-  category: 'Food', payment_method: 'GPay', for_work: false, notes: null, created_at: '', ...over,
+  category: 'Food', payment_method: 'GPay', for_work: false, excluded: false, posted_on: null, message_id: null, notes: null, created_at: '', ...over,
 });
 
 const sub = (over: Partial<Subscription> = {}): Subscription => ({
@@ -14,17 +16,17 @@ const sub = (over: Partial<Subscription> = {}): Subscription => ({
 
 const income: Income = {
   id: 'i1', name: 'Salary', amount: 62000, currency: 'INR', starts_on: '2026-08-01', repeats: 'monthly',
-  ended_on: null, payment_method: 'Bank', created_at: '',
+  ended_on: null, sure: true, excluded: false, payment_method: 'Bank', created_at: '',
 };
 
 const loan: Loan = {
   id: 'l1', person: 'Rahul', direction: 'lent', amount: 5000, currency: 'INR', given_on: '2026-08-03',
-  due_on: '2026-09-03', payment_method: 'Cash', created_at: '',
+  due_on: '2026-09-03', note: null, closed_on: null, payment_method: 'Cash', created_at: '',
   repayments: [{ id: 'r1', amount: 2000, paid_on: '2026-08-20', payment_method: 'GPay', created_at: '' }],
 };
 
 const csv = (over: Partial<Parameters<typeof toCSV>[0]>): string =>
-  toCSV({ subs: [], expenses: [], incomes: [], loans: [], transfers: [], ...over });
+  toCSV({ subs: [], expenses: [], incomes: [], loans: [], transfers: [], pockets: [], currency: 'INR', ...over });
 
 const lines = (csv: string): string[] => csv.replace('\uFEFF', '').trim().split('\r\n');
 
@@ -64,6 +66,13 @@ describe('toCSV', () => {
     expect(out[3]).toMatch(/"Got back","Rahul","2000.00".*"2026-08-20","GPay"/);
   });
 
+  it('lists what is in each place and owed on each card', () => {
+    const pocket = (label: string, kind: 'cash' | 'card', now: number | null): Pocket => ({ method: newMethod(label, kind), now, bank: null, bills: [], due: null, put: null });
+    const out = lines(csv({ pockets: [pocket('Cash', 'cash', 240.5), pocket('Axis card', 'card', 3000), pocket('Old', 'cash', null)] }));
+    expect(out).toHaveLength(3);
+    expect(out[1]).toContain('"In wallet","Cash","240.50"');
+    expect(out[2]).toContain('"Owed on card","Axis card","3000.00"');
+  });
   it('is only a header when there is nothing to export', () => {
     expect(lines(csv({}))).toHaveLength(1);
   });

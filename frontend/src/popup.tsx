@@ -8,11 +8,12 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Keyboard, Pressable, StyleSheet, View } from 'react-native';
+import { BackHandler, Keyboard, StyleSheet, View } from 'react-native';
 import Animated, { FadeIn, FadeOut, FadeOutUp, SlideInUp, ZoomIn, ZoomOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { feel, type Feel } from './feel';
 import { Burst, Light } from './glow';
+import { Press, Shade } from './motion';
 import { Text } from './text';
 import { GRADIENTS, radius, themed } from './theme';
 import { Button, type Icon } from './ui';
@@ -31,7 +32,8 @@ export type Question = {
 
 type Popup = {
   ask: (question: Question) => void;
-  done: (text: string, what?: Outcome) => void;
+  /** `undo` adds a button that takes it back, for as long as the note shows. */
+  done: (text: string, what?: Outcome, undo?: () => Promise<void>) => void;
 };
 
 const OUTCOMES = {
@@ -49,10 +51,14 @@ export type Outcome = keyof typeof OUTCOMES;
 const Ctx = createContext<Popup | null>(null);
 
 const DONE_FOR = 1900;
+/** Long enough to read it, notice the mistake and reach the button. */
+const UNDO_FOR = 5200;
+
+type Note = { id: number; text: string; icon: Icon; undo?: () => Promise<void> };
 
 export function PopupProvider({ children }: { children: React.ReactNode }) {
   const [question, setQuestion] = useState<Question | null>(null);
-  const [note, setNote] = useState<{ id: number; text: string; icon: Icon } | null>(null);
+  const [note, setNote] = useState<Note | null>(null);
   const count = useRef(0);
 
   const ask = useCallback((next: Question) => {
@@ -60,15 +66,24 @@ export function PopupProvider({ children }: { children: React.ReactNode }) {
     if (next.danger) feel('careful');
     setQuestion(next);
   }, []);
-  const done = useCallback((text: string, what: Outcome = 'saved') => {
+  const done = useCallback((text: string, what: Outcome = 'saved', undo?: () => Promise<void>) => {
     feel(OUTCOMES[what].feel);
     count.current += 1;
-    setNote({ id: count.current, text, icon: OUTCOMES[what].icon });
+    setNote({ id: count.current, text, icon: OUTCOMES[what].icon, undo });
   }, []);
+  const takeBack = (undo: () => Promise<void>): void => {
+    setNote(null);
+    undo().then(() => done('Put back', 'undone'), (e: unknown) => ask({
+      title: 'Could not undo that',
+      body: e instanceof Error ? e.message : 'Check your connection, then try again from Undo a change in your profile.',
+      icon: 'alert',
+      stay: 'OK',
+    }));
+  };
 
   useEffect(() => {
     if (!note) return;
-    const timer = setTimeout(() => setNote(null), DONE_FOR);
+    const timer = setTimeout(() => setNote(null), note.undo ? UNDO_FOR : DONE_FOR);
     return () => clearTimeout(timer);
   }, [note]);
 
@@ -92,7 +107,7 @@ export function PopupProvider({ children }: { children: React.ReactNode }) {
         {children}
       </View>
       {question && <Dialog key={question.title} question={question} onClose={() => setQuestion(null)} />}
-      {note && <Note key={note.id} text={note.text} icon={note.icon} />}
+      {note && <NoteView key={note.id} note={note} onUndo={takeBack} />}
     </Ctx.Provider>
   );
 }
@@ -127,7 +142,7 @@ function Dialog({ question, onClose }: { question: Question; onClose: () => void
   return (
     <View style={StyleSheet.absoluteFill} accessibilityViewIsModal>
       <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(160)} style={[StyleSheet.absoluteFill, s.shade]}>
-        <Pressable style={styles.fill} onPress={onClose} accessibilityRole="button" accessibilityLabel={stay} />
+        <Shade onPress={onClose} label={stay} />
       </Animated.View>
       <View style={[StyleSheet.absoluteFill, s.middle]} pointerEvents="box-none">
         <Animated.View
@@ -155,11 +170,11 @@ function Dialog({ question, onClose }: { question: Question; onClose: () => void
   );
 }
 
-function Note({ text, icon }: { text: string; icon: Icon }) {
+function NoteView({ note: { text, icon, undo }, onUndo }: { note: Note; onUndo: (undo: () => Promise<void>) => void }) {
   const s = useStyles();
   const { top } = useSafeAreaInsets();
   return (
-    <View style={[s.noteWrap, { top: top + 10 }]} pointerEvents="none">
+    <View style={[s.noteWrap, { top: top + 10 }]} pointerEvents="box-none">
       <Animated.View entering={SlideInUp.springify().damping(17).stiffness(210)} exiting={FadeOutUp.duration(200)}>
         <Burst reach={110} delay={170} />
         <View style={s.note} accessibilityLiveRegion="polite">
@@ -168,6 +183,11 @@ function Note({ text, icon }: { text: string; icon: Icon }) {
             <Ionicons name={icon} size={18} color="#0F0E14" />
           </View>
           <Text kind="strong" tone="onNight" numberOfLines={1} style={s.noteText}>{text}</Text>
+          {undo && (
+            <Press onPress={() => onUndo(undo)} style={s.undo} testID="note-undo">
+              <Text kind="label" tone="onNight">Undo</Text>
+            </Press>
+          )}
         </View>
       </Animated.View>
     </View>
@@ -198,4 +218,8 @@ const useStyles = themed((t) => ({
   },
   noteIcon: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   noteText: { flexShrink: 1 },
+  undo: {
+    minHeight: 40, justifyContent: 'center', paddingHorizontal: 16, marginRight: -12, marginLeft: 4, borderRadius: radius.pill,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+  },
 }));

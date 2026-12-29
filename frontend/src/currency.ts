@@ -154,12 +154,16 @@ export function symbolFor(cur?: string): string {
   return CURRENCY_SYMBOL[c] || c + ' ';
 }
 
-/** Format a money amount in the given currency with locale-appropriate grouping. */
+/**
+ * Format a money amount in the given currency with locale-appropriate grouping.
+ *
+ * Rupees show paise only when there are some, so ₹113.22 is never called ₹113.
+ */
 export function fmtMoney(amount: number, cur?: string, opts: { compact?: boolean } = {}): string {
   const c = (cur || 'INR').toUpperCase();
   const sym = symbolFor(c);
-  const digits = c === 'INR' ? 0 : 2;
-  const rounded = Number(amount.toFixed(digits));
+  const rounded = Number(amount.toFixed(2));
+  const digits = c === 'INR' && Number.isInteger(rounded) ? 0 : 2;
   if (opts.compact && Math.abs(rounded) >= 100000) {
     // 1L, 2.3L, 1.2Cr etc for INR; else fall back to normal
     if (c === 'INR') {

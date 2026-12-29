@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Expense, PriceChange, Subscription } from './api';
 import {
-  biggestMove, buildEntries, chargesOf, compareMonth, frequentSpends, groupBy, lastDay, monthOf,
+  biggestMove, buildEntries, chargesOf, compareMonth, groupBy, lastDay, monthOf,
   monthsEnding, monthTotals, savedByCancelling, shiftMonth, sum,
 } from './month';
 
@@ -16,7 +16,7 @@ const sub = (over: Partial<Subscription> = {}): Subscription => ({
 
 const spend = (over: Partial<Expense> = {}): Expense => ({
   id: 'e1', user_id: 'u', merchant: 'Chai Point', amount: 40, currency: 'INR',
-  spent_on: '2026-12-18', category: 'Food', payment_method: 'Cash', for_work: false, notes: null,
+  spent_on: '2026-12-18', category: 'Food', payment_method: 'Cash', for_work: false, excluded: false, posted_on: null, message_id: null, notes: null,
   created_at: '2026-12-18T09:00:00Z', ...over,
 });
 
@@ -122,17 +122,6 @@ describe('totals', () => {
   });
   it('names the category that moved most', () => {
     expect(biggestMove(list, '2026-12', TODAY)).toEqual({ category: 'Travel', difference: -250 });
-  });
-});
-
-describe('frequentSpends', () => {
-  it('offers what is bought again and again, with its latest amount', () => {
-    const list = build([
-      spend({ id: 'a', amount: 45, spent_on: '2026-12-18' }),
-      spend({ id: 'b', amount: 40, spent_on: '2026-12-10', merchant: 'chai point' }),
-      spend({ id: 'c', merchant: 'Doctor', amount: 900 }),
-    ]);
-    expect(frequentSpends(list, 5).map((e) => [e.name, e.amount])).toEqual([['Chai Point', 45]]);
   });
 });
 

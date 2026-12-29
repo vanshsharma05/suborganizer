@@ -6,9 +6,11 @@
 import { isAfter, subDays } from 'date-fns';
 import * as Notifications from 'expo-notifications';
 import type { Loan, Subscription } from './api';
+import { nextBill } from './cards';
 import { fmtMoney } from './currency';
 import { currentRenewal } from './cycles';
 import { parseISODate, todayISO } from './dates';
+import { isRunning, paymentsLeft } from './instalments';
 import { openDebts, personKey } from './loans';
 import { TRIAL_WARNING_DAYS, trialDaysLeft } from './trials';
 import type { Pocket } from './wallet';
@@ -104,7 +106,7 @@ function chargeReminders(subs: readonly Subscription[], today: string, now: Date
   const url = '/home';
 
   for (const s of subs) {
-    if (s.status !== 'active') continue;
+    if (!isRunning(s, today)) continue;
     const cost = fmtMoney(s.amount, s.currency);
 
     const left = trialDaysLeft(s, now);
@@ -125,11 +127,13 @@ function chargeReminders(subs: readonly Subscription[], today: string, now: Date
     const renews = parseISODate(currentRenewal(s.next_renewal, s.billing_cycle, today, s.anchor_day));
     if (!renews) continue;
     const days = s.reminder_days_before ?? 3;
+    const remaining = paymentsLeft(s, today);
     out.push({
       id: `${PREFIX}${s.id}`,
       url,
       title: `${s.name} takes ${cost} ${inDays(days)}`,
-      body: 'Keep it, or cancel before it goes out?',
+      body: remaining === null ? 'Keep it, or cancel before it goes out?'
+        : remaining === 1 ? 'This is the last one.' : `${remaining - 1} more after this one.`,
       at: at9am(subDays(renews, days)),
     });
   }
@@ -158,15 +162,17 @@ function loanReminders(loans: readonly Loan[], today: string): Reminder[] {
 
 /** Card bills with something still to pay. */
 function cardReminders(pockets: readonly Pocket[], currency: string): Reminder[] {
-  return pockets.flatMap(({ method, now, due }) => {
-    const day = parseISODate(due);
-    if (!day || !now) return [];
+  return pockets.flatMap(({ method, bills }) => {
+    const bill = nextBill(bills);
+    const day = parseISODate(bill?.due);
+    if (!bill || !day) return [];
+    const least = bill.min ? `, at least ${fmtMoney(bill.min, currency)}` : '';
     return CARD_NOTICE_DAYS.map((days) => ({
       id: `${PREFIX}card-${method.id}-${days}`,
       title: `${method.label} bill is due ${inDays(days)}`,
-      body: `You owe about ${fmtMoney(now, currency)}. Tap to mark it as paid.`,
+      body: `Pay ${fmtMoney(bill.left, currency)}${least}. Tap to mark it as paid.`,
       at: at9am(subDays(day, days)),
-      url: `/move?to=${encodeURIComponent(method.label)}`,
+      url: `/card/${method.id}`,
     }));
   });
 }
@@ -181,7 +187,7 @@ function remindersFor({ subs, loans, pockets, currency }: Reminded, now: Date): 
 }
 
 /** What there is to be reminded about. */
-export type Reminded = {
+type Reminded = {
   subs: readonly Subscription[];
   loans: readonly Loan[];
   pockets: readonly Pocket[];

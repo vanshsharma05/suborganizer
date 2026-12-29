@@ -5,7 +5,7 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect } from 'react';
+import React, { useEffect, useId } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withDelay, withSpring } from 'react-native-reanimated';
 import Svg, { Defs, LinearGradient as SvgGradient, Path, Stop } from 'react-native-svg';
@@ -34,13 +34,19 @@ const CREDIT: readonly Colours[] = [['#FFA869', '#FF7738'], ['#FFC593', '#FF9A5A
 /** Cash at the back, then banks, then cards to pay, whatever order they were added in. */
 const place = ({ method }: Pocket): number => (isCredit(method) ? 2 : method.kind === 'bank' ? 1 : 0);
 
-function arrange(all: readonly Pocket[], most: number): Pocket[] {
+export function arrange(all: readonly Pocket[], most: number): Pocket[] {
   const shown = all.filter((p) => holdsMoney(p.method) || isCredit(p.method));
   // When they do not all fit, those with an amount matter more.
   const kept = shown.length > most
     ? [...shown].sort((a, b) => Number(a.now === null) - Number(b.now === null)).slice(0, most)
     : shown;
   return [...kept].sort((a, b) => place(a) - place(b));
+}
+
+/** Each kind goes through its own colours, so two banks never look the same. */
+export function coloursOf(pocket: Pocket, among: readonly Pocket[]): Colours {
+  const set = isCredit(pocket.method) ? CREDIT : pocket.method.kind === 'bank' ? BANKS : [PAPER];
+  return set[among.filter((c) => place(c) === place(pocket)).indexOf(pocket) % set.length];
 }
 
 export function Pouch({ all, width, most = Infinity, onCard }: {
@@ -58,21 +64,15 @@ export function Pouch({ all, width, most = Infinity, onCard }: {
   const known = all.filter((p) => p.now !== null && holdsMoney(p.method)).length;
   const half = (width - 40 - 16) / 2;
 
-  /** Each kind goes through its own colours, so two banks never look the same. */
-  const colours = (p: Pocket): Colours => {
-    const set = isCredit(p.method) ? CREDIT : p.method.kind === 'bank' ? BANKS : [PAPER];
-    return set[cards.filter((c) => place(c) === place(p)).indexOf(p) % set.length];
-  };
-
   return (
     <View style={[styles.pouch, { height: TOP + cards.length * STRIP + FRONT, backgroundColor: dark ? '#2A2537' : '#17141F' }]}>
       {cards.map((p, i) => (
         <Rising key={p.method.id} order={i} behind={cards.length - 1 - i}>
-          <Edge pocket={p} colours={colours(p)} onPress={onCard && (() => onCard(p))} />
+          <Edge pocket={p} colours={coloursOf(p, cards)} onPress={onCard && (() => onCard(p))} />
         </Rising>
       ))}
       <View style={styles.front} pointerEvents="none">
-        <Leather width={width} />
+        <Leather width={width} height={FRONT} />
         <Light color="#FF7A3D" strength={0.5} style={styles.warmth} />
         {known === 0 && owe === 0 ? (
           <View style={styles.ask}>
@@ -81,7 +81,7 @@ export function Pouch({ all, width, most = Infinity, onCard }: {
           </View>
         ) : (
           <View style={styles.sums}>
-            <Sum label={known > 1 ? `You have, in ${known} places` : 'You have'} amount={have} currency={currency} width={owe > 0 ? half : width - 40} />
+            <Sum label="You have" amount={have} currency={currency} width={owe > 0 ? half : width - 40} />
             {owe > 0 && <Sum label="To pay on cards" amount={owe} currency={currency} width={half} warm />}
           </View>
         )}
@@ -159,18 +159,20 @@ function Edge({ pocket, colours, onPress }: { pocket: Pocket; colours: Colours; 
 }
 
 /** The front of the wallet, with a stitched edge. */
-function Leather({ width: w }: { width: number }) {
+export function Leather({ width: w, height }: { width: number; height: number }) {
+  // Two wallets on one page must not share a gradient.
+  const id = `leather${useId().replace(/\W/g, '')}`;
   const edge = (y: number, x = 0): string =>
     `M${x},${y} C${w * 0.24},${y} ${w * 0.3},${y + DIP} ${w * 0.5},${y + DIP} S${w * 0.76},${y} ${w - x},${y}`;
   return (
-    <Svg width={w} height={FRONT} style={StyleSheet.absoluteFill}>
+    <Svg width={w} height={height} style={StyleSheet.absoluteFill}>
       <Defs>
-        <SvgGradient id="leather" x1="0" y1="0" x2="0" y2="1">
+        <SvgGradient id={id} x1="0" y1="0" x2="0" y2="1">
           <Stop offset="0" stopColor={GRADIENTS.leather[0]} />
           <Stop offset="1" stopColor={GRADIENTS.leather[1]} />
         </SvgGradient>
       </Defs>
-      <Path d={`${edge(0)} V${FRONT} H0 Z`} fill="url(#leather)" />
+      <Path d={`${edge(0)} V${height} H0 Z`} fill={`url(#${id})`} />
       <Path d={edge(0.75)} stroke="#FFFFFF" strokeOpacity={0.16} strokeWidth={1.5} fill="none" />
       <Path d={edge(10, 16)} stroke="#FFB07C" strokeOpacity={0.75} strokeWidth={1.75} strokeDasharray="7 6" strokeLinecap="round" fill="none" />
     </Svg>

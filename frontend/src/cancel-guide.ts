@@ -11,7 +11,7 @@ import type { Subscription } from './api';
 export const PLAY_SUBSCRIPTIONS = 'https://play.google.com/store/account/subscriptions';
 export const APPLE_SUBSCRIPTIONS = 'https://apps.apple.com/account/subscriptions';
 
-export type CancelGuide = {
+type CancelGuide = {
   /** Direct destination, when there is a dependable one. */
   url?: string;
   /** What to do — shown whether or not there is a link. */

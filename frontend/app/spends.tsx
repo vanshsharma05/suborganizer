@@ -1,19 +1,23 @@
 import { useRouter } from 'expo-router';
 import React, { useDeferredValue, useMemo, useState } from 'react';
-import { RefreshControl, SectionList, View } from 'react-native';
+import { RefreshControl, SectionList, useWindowDimensions, View } from 'react-native';
 import { categoryOf } from '@/src/categories';
 import { EntryRow } from '@/src/entry-row';
+import { Panel } from '@/src/glow';
 import { dayLabel, monthName } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { groupBy, monthOf, sum, type Entry } from '@/src/month';
 import { MonthSwitch, useOldestMonth } from '@/src/month-switch';
-import { Skeleton } from '@/src/motion';
+import { BigAmount, Skeleton } from '@/src/motion';
 import { methodIcon } from '@/src/payment-methods';
 import { Paywall } from '@/src/paywall';
 import { plainName } from '@/src/services';
 import { Text } from '@/src/text';
 import { GUTTER, radius, themed } from '@/src/theme';
 import { Chip, Empty, Header, IconButton, Search, usePull } from '@/src/ui';
+
+/** The chip for payments kept out of the totals. */
+const LEFT_OUT = 'Left out';
 
 function matches(e: Entry, words: string): boolean {
   return [e.name, categoryOf(e.category).label, e.method].some((t) => plainName(t).includes(words));
@@ -22,7 +26,8 @@ function matches(e: Entry, words: string): boolean {
 export default function Spends() {
   const s = useStyles();
   const router = useRouter();
-  const { entries, methods, ready, today, money, refresh } = useLedger();
+  const { entries, leftOut, methods, ready, today, currency, money, refresh } = useLedger();
+  const { width } = useWindowDimensions();
   const oldest = useOldestMonth();
 
   const [month, setMonth] = useState(() => monthOf(today));
@@ -38,16 +43,17 @@ export default function Spends() {
     const pool = words
       ? entries.filter((e) => monthOf(e.on) >= oldest && matches(e, words))
       : entries.filter((e) => monthOf(e.on) === month);
-    const list = method ? pool.filter((e) => e.method === method) : pool;
+    const aside = leftOut.filter((e) => (words ? matches(e, words) : monthOf(e.on) === month));
+    const list = method === LEFT_OUT ? aside : method ? pool.filter((e) => e.method === method) : pool;
     return {
       shown: list,
-      used: groupBy(pool, (e) => e.method).map((g) => g.key),
+      used: [...groupBy(pool, (e) => e.method).map((g) => g.key), ...(aside.length > 0 ? [LEFT_OUT] : [])],
       // Already newest first, and grouping by amount would lose that.
       sections: groupBy(list, (e) => e.on)
         .sort((a, b) => (a.key < b.key ? 1 : -1))
         .map((g) => ({ day: g.key, total: g.amount, data: g.entries })),
     };
-  }, [entries, words, method, month, oldest]);
+  }, [entries, leftOut, words, method, month, oldest]);
 
   return (
     <View style={s.page}>
@@ -81,12 +87,12 @@ export default function Spends() {
               ? <Search value={query} onChange={setQuery} placeholder="Name, category or card" autoFocus />
               : <MonthSwitch month={month} onChange={setMonth} onLocked={() => setLocked(true)} />}
             {shown.length > 0 && (
-              <View>
-                <Text tone="soft">
-                  {words ? `${shown.length} found` : `Spent in ${monthName(month, today)}`}
+              <Panel>
+                <Text kind="strong" tone="onPanel" center>
+                  {words ? `${shown.length} found` : method === LEFT_OUT ? `Not in your totals for ${monthName(month, today)}` : `Spent in ${monthName(month, today)}`}
                 </Text>
-                <Text kind="title">{money(sum(shown))}</Text>
-              </View>
+                <BigAmount value={sum(shown)} currency={currency} width={width - GUTTER * 2 - 40} most={64} center />
+              </Panel>
             )}
             {(used.length > 1 || method) && (
               <View style={s.chips}>
@@ -95,7 +101,7 @@ export default function Spends() {
                   <Chip
                     key={m}
                     label={m}
-                    icon={methodIcon(m, methods)}
+                    icon={m === LEFT_OUT ? 'eye-off' : methodIcon(m, methods)}
                     selected={m === method}
                     onPress={() => setMethod(m === method ? null : m)}
                   />

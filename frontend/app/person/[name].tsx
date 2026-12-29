@@ -8,7 +8,7 @@ import { useAuth } from '@/src/auth-context';
 import { fmtMoney } from '@/src/currency';
 import { AmountSheet } from '@/src/keypad';
 import { dayLabel, fullDay, shortDay } from '@/src/labels';
-import { Dawn } from '@/src/glow';
+import { Panel } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
 import { openDebts, owedOn, personKey, reminderText, type Debt } from '@/src/loans';
 import { BigAmount, Press } from '@/src/motion';
@@ -52,7 +52,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
   const { width } = useWindowDimensions();
   const router = useRouter();
   const { user } = useAuth();
-  const { today, currency, money, settle, undoRepayment } = useLedger();
+  const { today, currency, money, settle, undoRepayment, giveUpOn } = useLedger();
   const { ask, done } = usePopup();
   const { make, busy, problem: pdfProblem, locked, unlock } = usePdf();
   const [settling, setSettling] = useState<Debt | null>(null);
@@ -60,9 +60,9 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
   const [problem, setProblem] = useState<string | null>(null);
 
   const name = loans[0].person.trim();
-  const run = (work: Promise<void>, said: string, what: Outcome): void => {
+  const run = (work: Promise<void>, said: string, what: Outcome, undo?: () => Promise<void>): void => {
     setProblem(null);
-    work.then(() => done(said, what), (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
+    work.then(() => done(said, what, undo), (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
   };
 
   /** A debt can hold two currencies; a repayment is always in one. */
@@ -87,6 +87,17 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
     });
   };
 
+  const giveUp = (debt: Debt): void => ask({
+    title: `Stop waiting for ${money(debt.amount)}?`,
+    body: `It no longer counts as money ${name} owes you. You can bring it back any time.`,
+    icon: 'close-circle',
+    stay: 'Keep waiting',
+    answers: [{
+      label: 'Stop waiting',
+      onPress: () => run(giveUpOn(debt.loans, today), 'Written off', 'deleted', () => giveUpOn(debt.loans, null)),
+    }],
+  });
+
   const again = (direction: Loan['direction']): void =>
     router.push({ pathname: '/lend', params: { direction, person: name } });
 
@@ -100,7 +111,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
       {debts.length === 0 && (
         <Animated.View entering={ZoomIn.springify().damping(16).stiffness(180)} style={s.settled}>
           <Ionicons name="checkmark-circle" size={52} color={color.good} />
-          <Text kind="heading" tone="good">All paid back</Text>
+          <Text kind="heading" tone="good">{loans.some((l) => l.closed_on) ? 'Nothing left to settle' : 'All paid back'}</Text>
         </Animated.View>
       )}
 
@@ -109,25 +120,27 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
         const late = (debt.days ?? 0) < 0;
         return (
           <Animated.View key={debt.direction} layout={LinearTransition.duration(240)} style={s.debt}>
-            <Dawn style={s.dawn} />
-            <Text kind="strong" tone="onPanel" center>{lent ? 'Has to give you' : 'You have to give'}</Text>
-            <BigAmount value={debt.amount} currency={currency} width={width - GUTTER * 2 - 40} most={64} center style={s.amount} />
-            <View style={[s.when, late && s.whenLate]}>
-              <Text kind="label" tone={late ? 'onNight' : 'onPanel'}>
-                {debt.due === null ? 'No date set' : late ? whenLabel(debt.days!) : `By ${dayLabel(debt.due, today)}`}
-              </Text>
-            </View>
-            <Button
-              label={lent ? 'I got it back' : 'I gave it back'}
-              icon="checkmark"
-              onPress={() => {
-                const used = methodLabel(debt.loans[0].payment_method);
-                setMethod(used === NO_METHOD ? null : used);
-                setSettling(debt);
-              }}
-              testID={`settle-${debt.direction}`}
-            />
-            {lent && <Button label="Remind on WhatsApp" icon="logo-whatsapp" look="plain" onPress={() => remind(debt)} testID="person-remind" />}
+            <Panel>
+              <Text kind="strong" tone="onPanel" center>{lent ? 'Has to give you' : 'You have to give'}</Text>
+              <BigAmount value={debt.amount} currency={currency} width={width - GUTTER * 2 - 40} most={64} center />
+              <View style={[s.when, late && s.whenLate]}>
+                <Text kind="label" tone={late ? 'onNight' : 'onPanel'}>
+                  {debt.due === null ? 'No date set' : late ? whenLabel(debt.days!) : `By ${dayLabel(debt.due, today)}`}
+                </Text>
+              </View>
+              <Button
+                label={lent ? 'I got it back' : 'I gave it back'}
+                icon="checkmark"
+                onPress={() => {
+                  const used = methodLabel(debt.loans[0].payment_method);
+                  setMethod(used === NO_METHOD ? null : used);
+                  setSettling(debt);
+                }}
+                testID={`settle-${debt.direction}`}
+              />
+              {lent && <Button label="Remind on WhatsApp" icon="logo-whatsapp" look="plain" onPress={() => remind(debt)} testID="person-remind" />}
+              {lent && (late || debt.due === null) && <Button label="They will not pay" look="plain" onPress={() => giveUp(debt)} testID="person-give-up" />}
+            </Panel>
           </Animated.View>
         );
       })}
@@ -148,7 +161,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
                 <View style={s.fill}>
                   <Text kind="strong">{loan.direction === 'lent' ? 'You gave' : 'You took'} {fmtMoney(loan.amount, loan.currency)}</Text>
                   <Text kind="small" tone="muted">
-                    {[dayLabel(loan.given_on, today), loan.payment_method].filter(Boolean).join(', ')}
+                    {[loan.note, dayLabel(loan.given_on, today), loan.payment_method].filter(Boolean).join(', ')}
                   </Text>
                 </View>
                 {owedOn(loan) === 0
@@ -156,6 +169,14 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
                   : <Ionicons name="pencil" size={18} color={color.accent} />}
               </View>
             </Press>
+            {loan.closed_on && (
+              <View style={[s.line, s.back]}>
+                <Text kind="label" tone="muted" style={s.fill}>Written off {dayLabel(loan.closed_on, today)}</Text>
+                <Press onPress={() => run(giveUpOn([loan], null), 'Expecting it again', 'undone')} hitSlop={14} testID="loan-reopen">
+                  <Text kind="label" tone="accent">Expect it again</Text>
+                </Press>
+              </View>
+            )}
             {loan.repayments.map((r) => {
               const amount = fmtMoney(r.amount, loan.currency);
               return (
@@ -218,9 +239,7 @@ const useStyles = themed((t) => ({
   fill: { flex: 1 },
   who: { alignItems: 'center', gap: 10, marginBottom: 18 },
   settled: { alignItems: 'center', gap: 6, padding: 24, borderRadius: radius.xl, backgroundColor: t.color.goodTint },
-  debt: { alignItems: 'stretch', gap: 6, padding: 20, marginBottom: 10 },
-  dawn: { borderRadius: radius.xl },
-  amount: { color: t.color.onPanel },
+  debt: { marginBottom: 10 },
   when: { alignSelf: 'center', paddingHorizontal: 16, paddingVertical: 7, borderRadius: radius.pill, marginBottom: 14, backgroundColor: t.color.panelChip },
   whenLate: { backgroundColor: t.color.badFill },
   notice: { marginTop: 10 },

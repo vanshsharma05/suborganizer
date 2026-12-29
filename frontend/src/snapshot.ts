@@ -7,7 +7,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Budget, Expense, Income, Loan, PriceChange, Subscription, Transfer } from './api';
 import type { PaymentMethod } from './payment-methods';
 
-const KEY = 'ledger.snapshot.v1';
+const KEY = 'ledger.snapshot.v2';
 
 /** Android refuses to read back a stored value over about 2 MB. */
 const MAX_EXPENSES = 1500;

@@ -6,9 +6,9 @@
  * phone's "reduce motion" setting for every animation here by default.
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
-  Pressable, StyleSheet, TextInput, View, type StyleProp, type TextStyle, type ViewStyle,
+  Pressable, StyleSheet, TextInput, View, type GestureResponderEvent, type StyleProp, type TextStyle, type ViewStyle,
 } from 'react-native';
 import Animated, {
   Easing, useAnimatedProps, useAnimatedStyle, useSharedValue, withRepeat, withSpring, withTiming,
@@ -26,6 +26,35 @@ const PLACEMENT = [
   'marginBottom', 'marginLeft', 'marginHorizontal', 'marginVertical',
 ] as const;
 
+/** A second tap sooner than this is the same tap, felt twice. */
+const ONE_TAP = 350;
+/** And closer than this it is the same finger, whatever is under it by then. */
+const ONE_FINGER = 24;
+
+/** The last tap that was answered, anywhere in the app. */
+let last = { at: 0, x: 0, y: 0, by: {} };
+
+/**
+ * Answers a double tap once. The second half of one often lands on something
+ * else: the screen or sheet the first half opened.
+ */
+function useTap(onPress?: () => void, quick = false): (e: GestureResponderEvent) => void {
+  const me = useRef({}).current;
+  return ({ timeStamp, nativeEvent: { pageX: x, pageY: y, timestamp } }) => {
+    // When the finger touched. A slow phone may only get to the tap later.
+    const at = timestamp || timeStamp;
+    const again = last.by === me ? !quick : Math.hypot(x - last.x, y - last.y) < ONE_FINGER;
+    if (again && Math.abs(at - last.at) < ONE_TAP) return;
+    last = { at, x, y, by: me };
+    onPress?.();
+  };
+}
+
+/** The shade behind something open. Tapping it closes what is open. */
+export function Shade({ onPress, label = 'Close' }: { onPress: () => void; label?: string }) {
+  return <Pressable style={styles.fill} onPress={useTap(onPress)} accessibilityRole="button" accessibilityLabel={label} />;
+}
+
 /**
  * Anything that can be tapped. It shrinks slightly under the finger.
  *
@@ -34,7 +63,7 @@ const PLACEMENT = [
  */
 export function Press({
   onPress, children, style, scale = 0.97, disabled, hitSlop, label, role = 'button',
-  selected, expanded, testID,
+  selected, expanded, quick = false, testID,
 }: {
   onPress?: () => void;
   children: React.ReactNode;
@@ -47,8 +76,11 @@ export function Press({
   role?: 'button' | 'tab' | 'radio' | 'switch' | 'link';
   selected?: boolean;
   expanded?: boolean;
+  /** Takes every tap, for keys that are meant to be hit fast. */
+  quick?: boolean;
   testID?: string;
 }) {
+  const tap = useTap(onPress, quick);
   const pressed = useSharedValue(0);
   const shrink = useAnimatedStyle(() => ({
     transform: [{ scale: 1 - pressed.value * (1 - scale) }],
@@ -72,7 +104,7 @@ export function Press({
       onPressOut={() => {
         pressed.value = withSpring(0, motion.press);
       }}
-      onPress={onPress}
+      onPress={tap}
       disabled={disabled}
       hitSlop={hitSlop}
       accessibilityRole={role}
@@ -106,6 +138,17 @@ export function groupDigits(value: number, indian: boolean): string {
   return value < 0 && out !== '0' ? `-${out}` : out;
 }
 
+/** The same, with paise. Only for an amount that has some. */
+function amountDigits(value: number, indian: boolean, exact: boolean): string {
+  'worklet';
+  if (!exact) return groupDigits(value, indian);
+  const paise = Math.round(Math.abs(value) * 100);
+  const whole = groupDigits(Math.floor(paise / 100), indian);
+  return `${value < 0 ? '-' : ''}${whole}.${String(paise % 100).padStart(2, '0')}`;
+}
+
+const hasPaise = (value: number): boolean => Math.round(value * 100) % 100 !== 0;
+
 /** The largest text size, up to `most`, at which an amount fits a width. */
 export function fitAmount(text: string, width: number, most: number): number {
   const narrow = (text.match(/[,.\s]/g) ?? []).length;
@@ -126,7 +169,7 @@ export function BigAmount({ value, currency, width, most = 82, center, style }: 
   const { color } = useTheme();
   const symbol = symbolFor(currency);
   const indian = currency === 'INR';
-  const size = fitAmount(`${symbol}${groupDigits(value, indian)}`, width, most);
+  const size = fitAmount(`${symbol}${amountDigits(value, indian, hasPaise(value))}`, width, most);
   return (
     <CountUp
       value={value}
@@ -158,18 +201,19 @@ export function CountUp({
   style?: StyleProp<TextStyle>;
 }) {
   const shown = useSharedValue(0);
+  const exact = hasPaise(value);
 
   useEffect(() => {
     shown.value = withTiming(value, { duration: motion.draw, easing: Easing.out(Easing.poly(4)) });
   }, [value, shown]);
 
   const props = useAnimatedProps(() => {
-    const text = `${symbol}${groupDigits(shown.value, indian)}`;
+    const text = `${symbol}${amountDigits(shown.value, indian, exact)}`;
     return { text, defaultValue: text } as object;
   });
 
   return (
-    <View accessible accessibilityRole="text" accessibilityLabel={`${symbol}${groupDigits(value, indian)}`}>
+    <View accessible accessibilityRole="text" accessibilityLabel={`${symbol}${amountDigits(value, indian, exact)}`}>
       <AnimatedInput
         editable={false}
         focusable={false}
@@ -209,6 +253,7 @@ export function Skeleton({ height, width = '100%', round = radius.md, style }: {
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   disabled: { opacity: 0.45 },
   big: { fontWeight: '800' },
   center: { textAlign: 'center' },

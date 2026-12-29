@@ -10,11 +10,15 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 /** Belongs to the person who signed in. */
 export const PURGED_ON_SIGN_OUT = [
   /** Everything they have written down. */
-  'ledger.snapshot.v1',
+  'ledger.snapshot.v2',
   /** Which subscriptions they said they no longer use. */
   'usage.answers.v1',
   /** Savings tips they hid. */
   'savings.dismissed.v1',
+  /** They asked for a fingerprint to open the app. */
+  'app.lock.v1',
+  /** They answered the questions at the start. */
+  'welcome.done.v1',
   /** Their Pro access. The store still knows; this copy must not outlive them. */
   'billing.sub.v1',
   'billing.devSub.v1',

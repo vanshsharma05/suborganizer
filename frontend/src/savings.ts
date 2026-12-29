@@ -28,7 +28,7 @@ export type Saving = {
   certain: boolean;
 };
 
-export type Audit = { savings: Saving[]; total: number };
+type Audit = { savings: Saving[]; total: number };
 
 /** Rupees a year. Smaller than this is not worth anyone's attention. */
 const WORTH_MENTIONING = 100;
@@ -65,7 +65,9 @@ export function runAudit(input: {
   money: (amount: number) => string;
   today?: Date;
 }): Audit {
-  const { subs, changes, usage, hidden, convert, money } = input;
+  const { changes, usage, hidden, convert, money } = input;
+  // An instalment has to be paid whatever it is worth.
+  const subs = input.subs.filter((s) => !s.last_on);
   const today = input.today ?? new Date();
   const yearly = (s: Subscription): number => convert(monthlyCostOf(s), s.currency) * 12;
   const found: Saving[] = [];

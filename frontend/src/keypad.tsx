@@ -55,6 +55,7 @@ export function Keypad({ value, onChange, night = false }: {
           key={key}
           onPress={() => onChange(pressKey(value, key))}
           scale={0.92}
+          quick
           label={key === 'back' ? 'Delete' : key === '.' ? 'Decimal point' : key}
           style={s.key}
           testID={`key-${key}`}

@@ -16,7 +16,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Defs, Ellipse, RadialGradient, Stop } from 'react-native-svg';
 import { scheduleOnRN } from 'react-native-worklets';
-import { GRADIENTS, useTheme } from './theme';
+import { GRADIENTS, radius, useTheme } from './theme';
 
 /** How long sparks drift after a screen opens, and how long they take to stop. */
 const DRIFT_FOR = 16_000;
@@ -36,6 +36,16 @@ export function Dawn({ sparks = 0, style }: {
       <LinearGradient colors={GRADIENTS.dawn[dark ? 'dark' : 'light']} locations={[0, 0.45, 1]} style={StyleSheet.absoluteFill} />
       <Light color="#FF7A3D" strength={dark ? 0.55 : 0.6} style={styles.sun} />
       {sparks > 0 && <Sparks count={sparks} />}
+    </View>
+  );
+}
+
+/** The panel in the same light that holds the main number of a screen. */
+export function Panel({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  return (
+    <View style={[styles.panel, style]}>
+      <Dawn style={styles.round} />
+      {children}
     </View>
   );
 }
@@ -162,6 +172,8 @@ function Shard({ order, reach, out }: { order: number; reach: number; out: Share
 const styles = StyleSheet.create({
   clip: { overflow: 'hidden' },
   middle: { alignItems: 'center', justifyContent: 'center' },
+  panel: { gap: 6, padding: 20 },
+  round: { borderRadius: radius.xl },
   sun: { position: 'absolute', left: '-15%', right: '-15%', bottom: '-55%', height: '110%' },
   spark: { position: 'absolute', top: 0 },
   shard: { position: 'absolute' },

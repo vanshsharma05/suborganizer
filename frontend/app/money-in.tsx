@@ -5,6 +5,7 @@ import { nextMoves } from '@/src/cash-flow';
 import { MonthBars } from '@/src/charts';
 import { shiftISODate } from '@/src/dates';
 import { arrivals } from '@/src/income';
+import { Panel } from '@/src/glow';
 import { dayLabel, monthName, shortMonth } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { firstDay, monthOf, monthsEnding, monthTotals, sum } from '@/src/month';
@@ -22,13 +23,18 @@ export default function MoneyIn() {
   const s = useStyles();
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const { incomes, loans, today, currency, money, convert, refresh } = useLedger();
+  const { incomes, earnings, loans, today, currency, money, convert, refresh } = useLedger();
   const [month, setMonth] = useState(() => monthOf(today));
 
   const came = useMemo(
     () => arrivals(incomes, firstDay(monthsEnding(monthOf(today), MONTHS)[0]), today, convert),
     [incomes, today, convert],
   );
+  /** Everything is listed, but only their own money adds up. */
+  const counted = useMemo(() => {
+    const mine = new Set(earnings.map((i) => i.id));
+    return came.filter((a) => mine.has(a.income.id));
+  }, [came, earnings]);
   const coming = useMemo(
     () => nextMoves({ subs: [], pockets: [], incomes, loans, today, until: shiftISODate(today, DAYS_AHEAD), convert })
       // What arrives today is already counted above.
@@ -48,17 +54,19 @@ export default function MoneyIn() {
         <Empty icon="arrow-down" title="Nothing coming in yet" body="Add your salary, pocket money or rent once. It repeats by itself, and Home shows what is left to spend." />
       ) : (
         <>
-          <Text kind="strong" center>Received in {monthName(month, today)}</Text>
-          <BigAmount value={sum(own)} currency={currency} width={width - GUTTER * 2} most={64} center />
-          <View style={s.bars}>
-            <MonthBars
-              months={monthTotals(came, monthsEnding(monthOf(today), MONTHS))}
-              selected={month}
-              onSelect={setMonth}
-              money={money}
-              label={shortMonth}
-            />
-          </View>
+          <Panel>
+            <Text kind="strong" tone="onPanel" center>Received in {monthName(month, today)}</Text>
+            <BigAmount value={sum(counted.filter((a) => monthOf(a.on) === month))} currency={currency} width={width - GUTTER * 2 - 40} most={64} center />
+            <View style={s.bars}>
+              <MonthBars
+                months={monthTotals(counted, monthsEnding(monthOf(today), MONTHS))}
+                selected={month}
+                onSelect={setMonth}
+                money={money}
+                label={shortMonth}
+              />
+            </View>
+          </Panel>
           {coming.length > 0 && (
             <>
               <SectionTitle title="On its way" />
@@ -76,7 +84,7 @@ export default function MoneyIn() {
                     key={a.id}
                     lead={<Avatar name={a.income.name} />}
                     title={a.income.name}
-                    detail={[dayLabel(a.on, today), a.income.payment_method].filter(Boolean).join(', ')}
+                    detail={[dayLabel(a.on, today), a.income.payment_method, !counted.includes(a) && 'left out'].filter(Boolean).join(', ')}
                     right={<Text kind="strong" tone="good" tabular>+{money(a.amount)}</Text>}
                     onPress={() => router.push({ pathname: '/income', params: { id: a.income.id } })}
                     last={i === own.length - 1}

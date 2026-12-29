@@ -8,7 +8,7 @@
 import { currentRenewal, retreatRenewal } from './cycles';
 
 /** One logged amount change, as `listPriceChanges` returns it. */
-export type AmountChange = {
+type AmountChange = {
   /** ISO timestamp or date. Only the date part is read. */
   changed_at: string;
   old_amount: number;

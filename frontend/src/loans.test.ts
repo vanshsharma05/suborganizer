@@ -9,7 +9,7 @@ const back = (amount: number): Repayment => ({
 });
 const loan = (over: Partial<Loan> = {}): Loan => ({
   id: 'a', person: 'Rahul', direction: 'lent', amount: 5000, currency: 'INR', given_on: '2026-12-01',
-  due_on: '2027-01-29', payment_method: 'Cash', created_at: '2026-12-01T10:00:00Z', repayments: [], ...over,
+  due_on: '2027-01-29', note: null, closed_on: null, payment_method: 'Cash', created_at: '2026-12-01T10:00:00Z', repayments: [], ...over,
 });
 
 describe('owedOn', () => {

@@ -32,6 +32,8 @@ const light = {
   onPanel: '#0F0E14',
   /** Something to tap on a panel. */
   panelChip: '#FFFFFF',
+  /** Bars of a chart on a panel that are not the chosen one. */
+  panelBar: 'rgba(255,255,255,0.6)',
   /** Bars, marks and switches. Never small text. */
   violet: '#8B7CEB',
   /** Violet as text or an icon, on a page, card or tint. */
@@ -77,6 +79,7 @@ const dark: Palette = {
   panel: '#372E63',
   onPanel: '#F6F4FC',
   panelChip: '#52468C',
+  panelBar: 'rgba(255,255,255,0.16)',
   violet: '#8B7CEB',
   accent: '#BDB3F8',
   tint: '#2D2748',
@@ -130,7 +133,7 @@ export const GUTTER = 18;
 /** The floating bar at the bottom, and the gap around it. */
 export const NAV = { height: 72, gap: 14 } as const;
 
-export type Theme = { dark: boolean; color: Palette };
+type Theme = { dark: boolean; color: Palette };
 
 const THEMES: Record<'light' | 'dark', Theme> = {
   light: { dark: false, color: light },

@@ -7,6 +7,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/src/auth-context';
 import { LedgerProvider } from '@/src/ledger';
+import { LockProvider } from '@/src/lock';
 import { PopupProvider } from '@/src/popup';
 import { PurchaseProvider } from '@/src/purchases';
 import { returnGmailAccess } from '@/src/session-data';
@@ -29,9 +30,11 @@ export default function RootLayout() {
           <AuthProvider>
             <LedgerProvider>
               <PurchaseProvider>
-                <PopupProvider>
-                  <Screens />
-                </PopupProvider>
+                <LockProvider>
+                  <PopupProvider>
+                    <Screens />
+                  </PopupProvider>
+                </LockProvider>
               </PurchaseProvider>
             </LedgerProvider>
           </AuthProvider>
@@ -65,15 +68,21 @@ function Screens() {
           <Stack.Screen name="index" options={{ animation: 'none' }} />
           <Stack.Protected guard={user !== null}>
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
+            <Stack.Screen name="welcome" options={{ animation: 'fade', gestureEnabled: false }} />
             <Stack.Screen name="add" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="income" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="lend" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="move" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="quick" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="split" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="subscription/[id]" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="savings" />
             <Stack.Screen name="budgets" />
             <Stack.Screen name="spends" />
             <Stack.Screen name="wallet" />
+            <Stack.Screen name="card/[id]" />
+            <Stack.Screen name="ahead" />
+            <Stack.Screen name="history" />
             <Stack.Screen name="money-in" />
             <Stack.Screen name="person/[name]" />
             <Stack.Screen name="profile" />

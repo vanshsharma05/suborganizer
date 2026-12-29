@@ -1,22 +1,22 @@
 /**
  * One set of categories for subscriptions and everyday spending alike.
  *
- * The order is the order segments sit in on the report ring. It was chosen so
- * neighbouring colours stay distinct with every common form of colour
- * blindness, in light and dark. Reordering or recolouring needs that rechecked.
+ * The colours all come from the app's own sunrise, orange through rose to
+ * violet. Wherever one is used the name is written beside it, so nothing
+ * depends on telling two of them apart.
  */
 
 export const CATEGORIES = [
-  { id: 'Food', label: 'Food', icon: 'restaurant', light: '#D9563A', dark: '#E8694C' },
-  { id: 'Entertainment', label: 'Fun', icon: 'film', light: '#8A4FD0', dark: '#A06CE6' },
-  { id: 'Health', label: 'Health', icon: 'heart', light: '#00A08C', dark: '#12A594' },
-  { id: 'Education', label: 'Education', icon: 'school', light: '#3F52C4', dark: '#6573E8' },
-  { id: 'Shopping', label: 'Shopping', icon: 'bag-handle', light: '#D9559A', dark: '#E06BA6' },
-  { id: 'Bills', label: 'Bills', icon: 'home', light: '#C2840E', dark: '#CB8A0A' },
-  { id: 'Apps', label: 'Apps', icon: 'apps', light: '#A03A6B', dark: '#B8507F' },
-  { id: 'Groceries', label: 'Groceries', icon: 'basket', light: '#4C9A2A', dark: '#5FA83A' },
-  { id: 'Travel', label: 'Travel', icon: 'car', light: '#2F8FD8', dark: '#3D9AE0' },
-  { id: 'Other', label: 'Other', icon: 'ellipsis-horizontal', light: '#8A857C', dark: '#8F877D' },
+  { id: 'Food', label: 'Food', icon: 'restaurant', light: '#FF7A3D', dark: '#FF8A4F' },
+  { id: 'Entertainment', label: 'Fun', icon: 'film', light: '#6450D6', dark: '#6E5CE0' },
+  { id: 'Health', label: 'Health', icon: 'heart', light: '#E0658F', dark: '#D8608C' },
+  { id: 'Education', label: 'Education', icon: 'school', light: '#E8963A', dark: '#D98A2B' },
+  { id: 'Shopping', label: 'Shopping', icon: 'bag-handle', light: '#3A2F7D', dark: '#EAE5FF' },
+  { id: 'Bills', label: 'Bills', icon: 'home', light: '#8B7CEB', dark: '#8B7CEB' },
+  { id: 'Apps', label: 'Apps', icon: 'apps', light: '#A8467F', dark: '#B85A93' },
+  { id: 'Groceries', label: 'Groceries', icon: 'basket', light: '#FFB184', dark: '#F0A57C' },
+  { id: 'Travel', label: 'Travel', icon: 'car', light: '#BCB0F7', dark: '#BDB3F8' },
+  { id: 'Other', label: 'Other', icon: 'ellipsis-horizontal', light: '#A7A2B5', dark: '#6A6579' },
 ] as const;
 
 export type Category = (typeof CATEGORIES)[number];
