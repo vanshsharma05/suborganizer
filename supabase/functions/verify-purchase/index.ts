@@ -282,8 +282,7 @@ async function appleToken(): Promise<string> {
     ['sign'],
   );
   // WebCrypto emits the raw r||s pair ES256 wants. Node's default is DER, which
-  // is well-formed and verifies nowhere — the same trap scripts/verify-asc-key.js
-  // documents. Deno gets this right without asking.
+  // is well-formed and verifies nowhere. Deno gets this right without asking.
   const sig = await crypto.subtle.sign(
     { name: 'ECDSA', hash: 'SHA-256' },
     key,
@@ -312,9 +311,9 @@ function jwsPayload<T>(jws: string): T {
  * granting again. It is also stable across renewals, matching what the Play side
  * does with the purchase token.
  *
- * Untested against a live App Store: there is no iOS build shipping, and the
- * 1.2.0 submission is still rejected. This is written to the documented shape
- * and should be run against sandbox before any iOS release trusts it.
+ * Never run against a real purchase: nothing is sold on iPhone yet. It follows
+ * Apple's documented shape, and has to pass in the sandbox before Pro goes on
+ * sale there.
  */
 async function verifyApple(transactionId: string): Promise<Verified> {
   const jwt = await appleToken();

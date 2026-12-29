@@ -33,7 +33,7 @@ export const REVIEW_EVERY_DAYS = 30;
 export const UNUSED_AFTER_DAYS = 55;
 
 /** One answer: the day it was given, and what it was. */
-export type Answer = { on: string; used: boolean };
+type Answer = { on: string; used: boolean };
 
 /** Subscription id → their most recent answer. */
 export type UsageLog = Record<string, Answer>;

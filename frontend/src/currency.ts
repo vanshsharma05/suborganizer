@@ -16,7 +16,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useState } from 'react';
 
 export const CURRENCIES = ['INR', 'USD'] as const;
-export type Currency = (typeof CURRENCIES)[number];
 
 const CURRENCY_SYMBOL: Record<string, string> = { INR: '₹', USD: '$' };
 
@@ -210,8 +209,3 @@ export function convertToPrimary(
   const inr = from === 'USD' ? amount * usdInrRate : amount;
   return to === 'USD' ? inr / usdInrRate : inr;
 }
-
-// Lives in cycles.ts, which has no dependencies and so can be unit-tested
-// directly. Re-exported here because most callers want money and cycle maths
-// from the same place.
-export { monthlyEquivalent } from './cycles';

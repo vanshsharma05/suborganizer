@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "doctor": "expo-doctor",
     "check": "yarn typecheck && yarn lint && yarn test",
     "dev": "node ./scripts/dev.js"
   },

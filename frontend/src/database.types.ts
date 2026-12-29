@@ -6,8 +6,9 @@
  * generated output from `supabase gen types typescript`.
  */
 
-export type BillingCycle = 'weekly' | 'monthly' | 'yearly';
-export type SubStatus = 'active' | 'paused' | 'cancelled';
+import type { BillingCycle } from './cycles';
+
+type SubStatus = 'active' | 'paused' | 'cancelled';
 
 type ProfileRow = {
   id: string;

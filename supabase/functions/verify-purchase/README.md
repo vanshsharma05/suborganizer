@@ -2,9 +2,9 @@
 
 Server-side receipt validation. The only thing permitted to grant an entitlement.
 
-**Status: written, never run.** There is no way to test it without the store
-credentials below and a deployed project, so treat every step here as unverified
-until you have seen it return `{"ok":true}` once.
+**Status: deployed, with the Google Play key in place.** It turns away anyone who
+is not signed in. No real purchase has gone through it yet, so treat the paying
+path as unproven until you have seen it return `{"ok":true}` once.
 
 **What it verifies: one subscription, `suborganizer_pro`, with two base plans,
 `monthly` and `yearly`.** It previously verified two one-time products
@@ -169,10 +169,9 @@ not work" is usually a verifier that only ever asked production.
 
   Setting it up: Play Console → Monetise with Play → Monetisation setup → add a
   Pub/Sub topic, then a subscriber endpoint that re-verifies the token.
-- **The Apple path has never been run.** There is no iOS build shipping — 1.2.0
-  is still rejected — and `verifyApple` was adapted to subscriptions from the
-  documented shape without a sandbox to try it against. Run it before any iOS
-  release depends on it.
+- **The Apple path has never been run.** Nothing is sold on iPhone yet, and
+  `verifyApple` follows Apple's documented shape without a sandbox to try it
+  against. Run it there before Pro goes on sale on iPhone.
 - **Nothing reconciles.** There is no job that re-checks expired rows, so a user
   who subscribes, lapses and never opens the app again leaves a row that reads as
   entitled forever. Harmless while only the client gates; see the RTDN note.

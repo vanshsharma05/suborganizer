@@ -11,7 +11,7 @@ import { Avatar, BrandIcon, CategoryIcon, Row } from './ui';
 import { whenLabel } from './upcoming';
 
 /** "−₹649" or "+₹62,000". */
-export const signed = (amount: number, money: (n: number) => string): string =>
+const signed = (amount: number, money: (n: number) => string): string =>
   `${amount < 0 ? '−' : '+'}${money(Math.abs(amount))}`;
 
 export function MoveRow({ move, dated = true, counted = true, last }: {

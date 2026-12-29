@@ -1,9 +1,8 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import type { BottomTabBarProps } from '@react-navigation/bottom-tabs';
 import * as Notifications from 'expo-notifications';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Tabs, useRouter, type Href } from 'expo-router';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, type ComponentProps } from 'react';
 import { BackHandler, InteractionManager, StyleSheet, View } from 'react-native';
 import Animated, {
   interpolateColor, useAnimatedStyle, useSharedValue, withSequence, withSpring, withTiming,
@@ -54,8 +53,10 @@ function useReminders(): void {
   }, [tapped, router]);
 }
 
+type BarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
+
 /** Four places, and one big button for the thing people open the app to do. */
-function Bar({ state, navigation }: BottomTabBarProps) {
+function Bar({ state, navigation }: BarProps) {
   const s = useStyles();
   const { color } = useTheme();
   const { bottom } = useSafeAreaInsets();
