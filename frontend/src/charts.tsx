@@ -1,7 +1,7 @@
 /**
- * The two report charts. Both draw themselves in on the UI thread, both can be
- * tapped, and both have the same numbers written out beside them, so nothing
- * depends on seeing a colour or hitting a thin shape.
+ * The charts. They draw themselves in on the UI thread, and the same numbers
+ * are written out beside them, so nothing depends on seeing a colour or
+ * hitting a thin shape.
  */
 
 import React, { useEffect } from 'react';
@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { categoryOf, type CategoryId } from './categories';
-import { Press } from './motion';
+import { Press, useTap } from './motion';
 import { Text } from './text';
 import { motion, themed, useTheme } from './theme';
 
@@ -89,7 +89,7 @@ export function Ring({ slices, size, selected, onSelect, summary, children }: {
     drawn.value = withTiming(1, { duration: motion.draw, easing: Easing.inOut(Easing.cubic) });
   }, [shape, drawn]);
 
-  const pick = (e: GestureResponderEvent): void => {
+  const pick = useTap((e: GestureResponderEvent): void => {
     const x = e.nativeEvent.locationX - size / 2;
     const y = e.nativeEvent.locationY - size / 2;
     const away = Math.hypot(x, y);
@@ -97,7 +97,7 @@ export function Ring({ slices, size, selected, onSelect, summary, children }: {
     const turn = (Math.atan2(x, -y) / (2 * Math.PI) + 1) % 1;
     const hit = arcs.find((a) => turn >= a.start && turn < a.start + a.share);
     onSelect(!hit || hit.id === selected ? null : hit.id);
-  };
+  }, true);
 
   return (
     <Pressable

@@ -14,6 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, {
   createContext, useCallback, useContext, useEffect, useMemo, useRef, useState,
 } from 'react';
+import { AppState } from 'react-native';
 import { verifySubscription } from './api';
 import { useAuth } from './auth-context';
 import { readPlans, store, type Plan, type PurchaseResult } from './billing';
@@ -66,11 +67,19 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
   const [entitlement, setEntitlement] = useState<Entitlement | null>(null);
   const [plans, setPlans] = useState<Partial<Record<PlanId, Plan>>>({});
 
-  /** The purchase already confirmed with the server. A renewal has a new one. */
+  /** Who is signed in. A slow answer about someone else is thrown away. */
+  const owner = useRef(userId);
+  owner.current = userId;
+
+  /** The purchase already confirmed with the server, so it is asked once per launch. */
   const verified = useRef<string | null>(null);
 
   const refresh = useCallback(async () => {
+    const who = owner.current;
+    const gone = (): boolean => owner.current !== who;
+    const nothing = { asked: false, active: false };
     const [cached, list] = await Promise.all([readCache(), readPlans()]);
+    if (gone()) return nothing;
     setEntitlement((had) => had ?? cached);
     if (list.length > 0) setPlans(Object.fromEntries(list.map((p) => [p.id, p])));
 
@@ -78,9 +87,10 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
     try {
       purchase = await store().active();
     } catch {
-      setStoreActive(null);
-      return { asked: false, active: false };
+      if (!gone()) setStoreActive(null);
+      return nothing;
     }
+    if (gone()) return nothing;
     setStoreActive(purchase !== null);
 
     if (!purchase) {
@@ -93,6 +103,7 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
     if (verified.current !== purchase.token) {
       try {
         const { expiresAt } = await verifySubscription(purchase.token, purchase.planId);
+        if (gone()) return nothing;
         verified.current = purchase.token;
         setEntitlement({ expiresAt });
         await writeCache({ expiresAt });
@@ -104,11 +115,15 @@ export function PurchaseProvider({ children }: { children: React.ReactNode }) {
     return { asked: true, active: true };
   }, []);
 
-  // Asked once there is somebody signed in, and again for the next person.
+  // Asked once there is somebody signed in, again for the next person, and on
+  // every return: a slow payment goes through, or Pro is cancelled, elsewhere.
   useEffect(() => {
     verified.current = null;
     setEntitlement(null);
-    if (userId) void refresh();
+    if (!userId) return;
+    void refresh();
+    const listener = AppState.addEventListener('change', (state) => void (state === 'active' && refresh()));
+    return () => listener.remove();
   }, [userId, refresh]);
 
   const buy = useCallback(async (id: PlanId): Promise<PurchaseResult> => {

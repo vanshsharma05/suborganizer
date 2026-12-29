@@ -36,6 +36,9 @@ export function parseISODate(iso: string | null | undefined): Date | null {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/** The local day a server time falls on. A plain day is given back as it is. */
+export const dayOf = (at: string): string => (at.length === 10 ? at : toISODate(new Date(at)));
+
 /** Local midnight on the day `d` falls on. */
 export function startOfLocalDay(d: Date): Date {
   const copy = new Date(d);

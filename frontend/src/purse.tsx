@@ -8,9 +8,7 @@ import { StyleSheet, View } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
 import { Light } from './glow';
 import { useLedger } from './ledger';
-import { BigAmount } from './motion';
-import { arrange, coloursOf, Leather } from './pouch';
-import { Text } from './text';
+import { arrange, coloursOf, Leather, LINING, Sum } from './pouch';
 import { motion, radius, useTheme } from './theme';
 import { worth } from './wallet';
 
@@ -24,13 +22,13 @@ const PURSE_HEIGHT = FRONT + EDGE * MOST + 14;
 
 export function Purse({ width }: { width: number }) {
   const { dark } = useTheme();
-  const { pockets, currency } = useLedger();
+  const { pockets } = useLedger();
   const cards = arrange(pockets.filter((p) => p.now !== null), MOST);
   const { have, owe } = worth(pockets);
   const half = (width - 56) / 2;
 
   return (
-    <View style={[styles.purse, { width, backgroundColor: dark ? '#2A2537' : '#17141F' }]}>
+    <View style={[styles.purse, { width, backgroundColor: LINING[dark ? 'dark' : 'light'] }]}>
       {cards.map((p, i) => (
         <Card key={p.method.id} up={FRONT + (cards.length - i) * EDGE} inset={10 + (cards.length - 1 - i) * 3} colour={coloursOf(p, cards)[0]} />
       ))}
@@ -38,25 +36,10 @@ export function Purse({ width }: { width: number }) {
         <Leather width={width} height={FRONT} />
         <Light color="#FF7A3D" strength={0.5} style={styles.warmth} />
         <View style={styles.sums}>
-          <Sum label="You have" amount={have} currency={currency} width={owe > 0 ? half : width - 40} />
-          {owe > 0 && <Sum label="To pay on cards" amount={owe} currency={currency} width={half} warm />}
+          <Sum label="You have" amount={have} width={owe > 0 ? half : width - 40} most={32} />
+          {owe > 0 && <Sum label="To pay on cards" amount={owe} width={half} most={32} warm />}
         </View>
       </View>
-    </View>
-  );
-}
-
-function Sum({ label, amount, currency, width, warm = false }: {
-  label: string;
-  amount: number;
-  currency: string;
-  width: number;
-  warm?: boolean;
-}) {
-  return (
-    <View style={{ width }}>
-      <Text kind="small" tone="onNight" style={styles.quiet} numberOfLines={1}>{label}</Text>
-      <BigAmount value={amount} currency={currency} width={width} most={32} style={{ color: warm ? '#FFA873' : '#FFFFFF' }} />
     </View>
   );
 }
@@ -79,5 +62,4 @@ const styles = StyleSheet.create({
   front: { position: 'absolute', left: 0, right: 0, bottom: 0, height: FRONT, justifyContent: 'flex-end', paddingHorizontal: 20, paddingBottom: 9 },
   warmth: { position: 'absolute', right: '-20%', bottom: -80, width: '80%', height: 150 },
   sums: { flexDirection: 'row', gap: 16 },
-  quiet: { opacity: 0.78 },
 });

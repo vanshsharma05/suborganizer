@@ -25,6 +25,12 @@ describe('record', () => {
     expect(second).toEqual({ a: { on: '2026-08-03', used: true } });
   });
 
+  it('remembers when a run of "no" began, until a "yes" ends it', () => {
+    const twice = record({ a: { on: daysAgo(31), used: false } }, 'a', false, TODAY);
+    expect(twice).toEqual({ a: { on: '2026-08-03', used: false, since: daysAgo(31) } });
+    expect(record(twice, 'a', true, TODAY)).toEqual({ a: { on: '2026-08-03', used: true } });
+  });
+
   it('leaves other subscriptions alone', () => {
     const log = record({ b: { on: daysAgo(4), used: true } }, 'a', true, TODAY);
     expect(Object.keys(log).sort()).toEqual(['a', 'b']);
@@ -116,15 +122,15 @@ describe('unusedFor', () => {
     expect(unusedFor({ a: { on: daysAgo(70), used: false } }, 'a', TODAY)).toBe(70);
   });
 
-  /**
-   * Silence is not evidence. Someone who has never been asked has not told us
-   * they are not using it, and billing a finding to them would be putting words
-   * in their mouth.
-   */
+  it('counts from the first of several', () => {
+    expect(unusedFor({ a: { on: daysAgo(2), used: false, since: daysAgo(62) } }, 'a', TODAY)).toBe(62);
+  });
+
   it('is null when they said they use it', () => {
     expect(unusedFor({ a: { on: daysAgo(70), used: true } }, 'a', TODAY)).toBeNull();
   });
 
+  // Silence is not evidence. Someone who was never asked did not say no.
   it('is null when they have never been asked', () => {
     expect(unusedFor({}, 'a', TODAY)).toBeNull();
   });
@@ -137,6 +143,16 @@ describe('isDormant', () => {
 
   it('one quiet month is not enough', () => {
     expect(isDormant({ a: { on: daysAgo(UNUSED_AFTER_DAYS - 1), used: false } }, 'a', TODAY)).toBe(false);
+  });
+
+  it('is reached by answering "no" every month', () => {
+    let log: UsageLog = {};
+    for (const ago of [60, 30, 0]) {
+      const day = new Date(TODAY);
+      day.setDate(day.getDate() - ago);
+      log = record(log, 'a', false, day);
+    }
+    expect(isDormant(log, 'a', TODAY)).toBe(true);
   });
 
   it('never fires on a yes, however old', () => {

@@ -9,7 +9,7 @@ import type { Bill } from './cards';
 import { shiftISODate } from './dates';
 import { arrivals, type Arrival } from './income';
 import { openDebts, type Debt } from './loans';
-import { firstDay, lastDay, monthOf, sum, type Entry } from './month';
+import { firstDay, lastDay, monthOf, stillToPay, sum, type Entry } from './month';
 import { upcomingCharges, type Charge } from './upcoming';
 import { methodLabel } from './payment-methods';
 import { isCredit, type Pocket } from './wallet';
@@ -69,7 +69,7 @@ export function monthFlow({ entries, subs, incomes, loans, today, convert }: {
     gotBack: back('lent'),
     borrowed: given('borrowed'),
     spent: sum(entries.filter((e) => now(e.on))),
-    due: upcomingCharges(subs, shiftISODate(today, 1), end)
+    due: stillToPay(upcomingCharges(subs, shiftISODate(today, 1), end), entries)
       .reduce((n, c) => n + convert(c.sub.amount, c.sub.currency), 0),
     lent: given('lent'),
     paidBack: back('borrowed'),
@@ -94,7 +94,8 @@ const comesTo = (bill: Bill): number => bill.left + bill.coming;
  * Everything going out and coming in between two days, soonest first. A debt
  * or a bill that is already late sits on today, because that is when to act on it.
  */
-export function nextMoves({ subs, incomes, loans, pockets, today, until, convert }: {
+export function nextMoves({ entries, subs, incomes, loans, pockets, today, until, convert }: {
+  entries: readonly Entry[];
   subs: readonly Subscription[];
   incomes: readonly Income[];
   loans: readonly Loan[];
@@ -107,7 +108,7 @@ export function nextMoves({ subs, incomes, loans, pockets, today, until, convert
   const onCard = (label: string): string | null => (cards.has(label) ? label : null);
   const debts = [...openDebts(loans, 'lent', today, convert), ...openDebts(loans, 'borrowed', today, convert)];
   const moves: Move[] = [
-    ...upcomingCharges(subs, today, until).map((charge): Move => ({
+    ...stillToPay(upcomingCharges(subs, today, until), entries).map((charge): Move => ({
       kind: 'charge', id: `c:${charge.sub.id}:${charge.on}`, on: charge.on, charge,
       amount: -convert(charge.sub.amount, charge.sub.currency), card: onCard(methodLabel(charge.sub.payment_method)),
     })),

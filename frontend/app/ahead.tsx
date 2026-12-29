@@ -6,7 +6,7 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { isClose, isSure, type AheadDay } from '@/src/ahead';
 import { AheadChart } from '@/src/ahead-chart';
 import { Panel } from '@/src/glow';
-import { dayLabel, shortDay } from '@/src/labels';
+import { dayLabel, onDay, shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { BigAmount } from '@/src/motion';
 import { MoveRow } from '@/src/move-row';
@@ -50,7 +50,7 @@ export default function AheadScreen() {
     <Screen header={<Header title="Days ahead" />} onRefresh={refresh}>
       <Panel>
         <Text kind="strong" tone="onPanel" center>{ahead.free < 0 ? 'You will be short by' : 'Free to spend today'}</Text>
-        <BigAmount value={Math.floor(Math.abs(ahead.free))} currency={currency} width={width - GUTTER * 2 - 40} most={64} center />
+        <BigAmount value={ahead.free < 0 ? Math.ceil(-ahead.free) : Math.floor(ahead.free)} currency={currency} width={width - GUTTER * 2 - 40} most={64} center />
         <Text kind="small" tone="onPanel" center>
           {ahead.free < 0
             ? `By ${shortDay(ahead.tightest.on)}. Move some money in, or pay something later.`
@@ -62,11 +62,11 @@ export default function AheadScreen() {
       <Card style={s.chart}>
         <AheadChart
           points={points}
-          summary={`${money(Math.floor(points[0].left))} left today, lowest on ${dayLabel(lowest.on, today)} with ${money(Math.floor(lowest.left))}`}
+          summary={`${money(Math.floor(points[0].left))} left today, lowest ${onDay(lowest.on, today)} with ${money(Math.floor(lowest.left))}`}
         />
         {maybe && (
           <Segmented<Hope>
-            options={[{ value: 'sure', label: 'Only what is sure' }, { value: 'hoped', label: 'If everyone pays' }]}
+            options={[{ value: 'sure', label: 'What is sure' }, { value: 'hoped', label: 'If everyone pays' }]}
             value={hope}
             onChange={setHope}
           />
@@ -75,7 +75,7 @@ export default function AheadScreen() {
 
       {short && (
         <View style={s.gap}>
-          <Notice tone="warn" text={`On ${dayLabel(short.on, today)} you are ${money(Math.round(-short[hope]))} short${hope === 'sure' && short.hoped >= 0 ? ', unless everyone who owes you pays by then' : ''}.`} />
+          <Notice tone="warn" text={`You are ${money(Math.ceil(-short[hope]))} short ${onDay(short.on, today)}${hope === 'sure' && short.hoped >= 0 ? ', unless everyone who owes you pays by then' : ''}.`} />
         </View>
       )}
 
@@ -103,7 +103,7 @@ function Day({ day, left, hope, order }: { day: AheadDay; left: number; hope: Ho
         <View style={s.after}>
           <Ionicons name={left < 0 ? 'alert-circle' : 'wallet-outline'} size={18} color={left < 0 ? color.bad : color.muted} />
           <Text kind="label" tone={left < 0 ? 'bad' : 'soft'} style={s.fill}>{left < 0 ? 'Short by' : 'Left after this'}</Text>
-          <Text kind="label" tone={left < 0 ? 'bad' : 'soft'} tabular>{money(left < 0 ? Math.round(-left) : Math.floor(left))}</Text>
+          <Text kind="label" tone={left < 0 ? 'bad' : 'soft'} tabular>{money(left < 0 ? Math.ceil(-left) : Math.floor(left))}</Text>
         </View>
       </Card>
       {isClose(day) && <Text kind="small" tone="warn" style={s.close}>Enough only if the money comes in before the bill goes out.</Text>}

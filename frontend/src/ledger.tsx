@@ -12,14 +12,16 @@ import React, {
 import { AppState } from 'react-native';
 import * as api from './api';
 import { useAuth } from './auth-context';
+import { billDay, lastMade } from './cards';
+import { anchorDayOf } from './cycles';
 import { convertToPrimary, fmtMoney, useExchangeRate } from './currency';
-import { todayISO } from './dates';
+import { dayOf, shiftISODate, todayISO } from './dates';
 import { buildEntries, firstDay, monthOf, shiftMonth, type Entry } from './month';
 import { splitRepayment, type Debt } from './loans';
 import { methodLabel, newMethod, STARTER_METHODS, type MethodKind, type MethodPatch, type PaymentMethod } from './payment-methods';
 import { EMPTY_LEDGER, readSnapshot, writeSnapshot, type LedgerData } from './snapshot';
 import { describeError } from './supabase';
-import { pockets as countPockets, type Pocket } from './wallet';
+import { ownOnly, pockets as countPockets, type Pocket } from './wallet';
 
 /** Months loaded, this one included: a full year and one to compare with. */
 const MONTHS_LOADED = 13;
@@ -34,7 +36,7 @@ type LedgerValue = LedgerData & {
   entries: Entry[];
   /** Payments their owner left out of the totals, or made with others' money. */
   leftOut: Entry[];
-  /** Income that is the person's own. */
+  /** Income that is the person's own and sure to come. */
   earnings: api.Income[];
   /** What is in each place, and what is owed on each card. */
   pockets: Pocket[];
@@ -51,7 +53,8 @@ type LedgerValue = LedgerData & {
   about: (amount: number) => string;
   refresh: () => Promise<void>;
 
-  saveExpense: (id: string | null, input: api.ExpenseInput) => Promise<void>;
+  /** Gives back the id, so a second try can change it instead of adding another. */
+  saveExpense: (id: string | null, input: api.ExpenseInput) => Promise<string>;
   removeExpense: (id: string) => Promise<void>;
   saveSub: (id: string | null, input: api.SubscriptionInput) => Promise<void>;
   removeSub: (id: string) => Promise<void>;
@@ -75,16 +78,29 @@ type LedgerValue = LedgerData & {
   removeLoan: (id: string) => Promise<void>;
   /** Stops expecting these to be paid back, or expects them again. */
   giveUpOn: (loans: readonly api.Loan[], on: string | null) => Promise<void>;
-  /** Money given back, spread over that person's loans, the earliest due first. */
+  /** Money given back in one currency, spread over that person's loans, the earliest due first. */
   settle: (debt: Debt, repayment: api.RepaymentInput, currency: string) => Promise<void>;
   undoRepayment: (id: string) => Promise<void>;
   saveIncome: (id: string | null, input: api.IncomeInput) => Promise<void>;
   /** Keeps what has already come, and uses the new details from `from` on. */
   changeIncomeFrom: (id: string, from: string, input: api.IncomeInput) => Promise<void>;
   removeIncome: (id: string) => Promise<void>;
+  /** What is in each place is typed in the person's own currency, so it changes with it. */
+  switchCurrency: (next: string) => Promise<void>;
 };
 
 const Ctx = createContext<LedgerValue | null>(null);
+
+const round = (n: number): number => Math.round(n * 100) / 100;
+
+/**
+ * The first day to load spending from: a year and a bit back, or the day of the
+ * oldest amount in the wallet, which counts everything written down after it.
+ */
+function startOf(methods: readonly PaymentMethod[]): string {
+  const year = firstDay(shiftMonth(monthOf(todayISO()), 1 - MONTHS_LOADED));
+  return methods.map((m) => (m.balance_at ? dayOf(m.balance_at) : year)).reduce((a, b) => (a < b ? a : b), year);
+}
 
 async function loadMethods(): Promise<PaymentMethod[]> {
   const saved = await api.listPaymentMethods();
@@ -94,7 +110,7 @@ async function loadMethods(): Promise<PaymentMethod[]> {
 }
 
 export function LedgerProvider({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
+  const { user, changeCurrency } = useAuth();
   const rate = useExchangeRate();
   const userId = user?.id ?? null;
   const currency = (user?.primary_currency ?? 'INR').toUpperCase();
@@ -110,14 +126,17 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
   const saves = useRef(0);
   const loadedAt = useRef(0);
   const loading = useRef<Promise<void> | null>(null);
+  const latest = useRef(data);
+  latest.current = data;
 
   const load = useCallback(async (): Promise<void> => {
     const who = owner.current;
     if (!who) return;
-    const since = firstDay(shiftMonth(monthOf(todayISO()), 1 - MONTHS_LOADED));
 
+    let since = startOf(latest.current.methods);
     let before: number;
     let answers;
+    let short: boolean;
     do {
       before = saves.current;
       answers = await Promise.allSettled([
@@ -125,7 +144,10 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         api.listBudgets(), loadMethods(), api.listLoans(), api.listIncomes(), api.listTransfers(since),
       ]);
       if (owner.current !== who) return;
-    } while (before !== saves.current);
+      const needed = startOf(answers[4].status === 'fulfilled' ? answers[4].value : []);
+      short = needed < since;
+      if (short) since = needed;
+    } while (before !== saves.current || short);
 
     const [subs, changes, expenses, budgets, methods, loans, incomes, transfers] = answers;
     // Whatever failed keeps what it had, so one bad answer cannot blank the rest.
@@ -194,20 +216,18 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     [currency, rate],
   );
   const money = useCallback((amount: number) => fmtMoney(amount, currency), [currency]);
-  const about = useCallback((amount: number) => fmtMoney(Math.round(amount), currency), [currency]);
+  const about = useCallback((amount: number) => fmtMoney(currency === 'INR' ? Math.round(amount) : amount, currency), [currency]);
 
-  const { entries, leftOut, earnings } = useMemo(() => {
+  const { all, entries, leftOut, earnings } = useMemo(() => {
     const notMine = new Set(data.methods.filter((m) => m.kind === 'held').map((m) => m.label));
     const all = buildEntries({ ...data, notMine, today, convert });
     return {
+      all,
       entries: all.filter((e) => e.counted),
       leftOut: all.filter((e) => !e.counted),
-      earnings: data.incomes.filter((i) => !i.excluded && !notMine.has(methodLabel(i.payment_method))),
+      earnings: ownOnly(data.incomes.filter((i) => i.sure && !i.excluded), data.methods),
     };
   }, [data, today, convert]);
-
-  const latest = useRef(data);
-  latest.current = data;
 
   const actions = useMemo(() => {
     /** Whether anything written down names this method. */
@@ -226,6 +246,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         subs: [...had.subs.filter((s) => s.id !== sub.id), sub]
           .sort((a, b) => (a.next_renewal < b.next_renewal ? -1 : 1)),
       }));
+    /** With what the server wrote down about it, or its past payments would change for a moment. */
+    const putChanged = async (sub: api.Subscription): Promise<void> => {
+      const changes = await api.listPriceChanges().catch(() => null);
+      putSub(sub);
+      if (changes) change(() => ({ changes }));
+    };
 
     const putLoans = (...saved: api.Loan[]): void =>
       change((had) => ({
@@ -242,9 +268,15 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       saves.current += 1;
       return load();
     };
-    const readLoans = async (): Promise<void> => {
-      const loans = await api.listLoans();
-      change(() => ({ loans }));
+    /** At once, so a second amount given back is taken off what is now left. */
+    const changeLoans = (next: (loan: api.Loan) => api.Loan): void => {
+      const loans = latest.current.loans.map(next);
+      latest.current = { ...latest.current, loans };
+      change((had) => ({ loans: had.loans.map(next) }));
+    };
+    const readMethods = async (): Promise<void> => {
+      const methods = await api.listPaymentMethods();
+      change(() => ({ methods }));
     };
 
     return {
@@ -254,6 +286,7 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
           expenses: [saved, ...had.expenses.filter((e) => e.id !== saved.id)]
             .sort((a, b) => (a.spent_on < b.spent_on ? 1 : a.spent_on > b.spent_on ? -1 : 0)),
         }));
+        return saved.id;
       },
       async removeExpense(id: string) {
         await api.deleteExpense(id);
@@ -261,17 +294,14 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       },
       async saveSub(id: string | null, input: api.SubscriptionInput) {
         if (!id) return putSub(await api.createSubscription(input));
-        putSub(await api.updateSubscription(id, input));
-        // The server logs a price change by itself; fetch what it wrote.
-        const changes = await api.listPriceChanges().catch(() => null);
-        if (changes) change(() => ({ changes }));
+        await putChanged(await api.updateSubscription(id, input));
       },
       async removeSub(id: string) {
         await api.deleteSubscription(id);
         change((had) => ({ subs: had.subs.filter((s) => s.id !== id) }));
       },
       async setSubStatus(id: string, status: api.Subscription['status']) {
-        putSub(await api.setSubscriptionStatus(id, status));
+        await putChanged(await api.setSubscriptionStatus(id, status));
       },
       async keepSub(sub: api.Subscription) {
         putSub(await api.keepSubscription(sub));
@@ -302,12 +332,12 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       },
       async removeMethod(id: string) {
         await api.deletePaymentMethod(id);
-        change((had) => ({ methods: had.methods.filter((m) => m.id !== id) }));
+        // Read again: whatever paid from it no longer does.
+        await readMethods();
       },
       async changeMethod(id: string, patch: MethodPatch) {
         await api.updatePaymentMethod(id, patch);
-        const methods = await api.listPaymentMethods();
-        change(() => ({ methods }));
+        await readMethods();
       },
       async moveMoney(input: api.TransferInput) {
         const saved = await api.createTransfer(input);
@@ -334,42 +364,73 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
         putLoans(...await api.createLoans(inputs));
       },
       async giveUpOn(loans: readonly api.Loan[], on: string | null) {
-        putLoans(...await Promise.all(loans.map((l) => api.updateLoan(l.id, { closed_on: on }))));
+        putLoans(...await api.closeLoans(loans.map((l) => l.id), on));
       },
       async removeLoan(id: string) {
         await api.deleteLoan(id);
         change((had) => ({ loans: had.loans.filter((l) => l.id !== id) }));
       },
       async settle(debt: Debt, { amount, ...rest }: api.RepaymentInput, unit: string) {
-        // Read again, in case part of it was paid back a moment ago.
+        // The latest ones, in case part of it was paid back a moment ago.
         const loans = latest.current.loans.filter((l) => debt.loans.some((d) => d.id === l.id));
-        await api.addRepayments(splitRepayment(loans, amount, unit).map((part) => ({ ...rest, ...part })));
-        await readLoans();
+        const worth = (loan: api.Loan): number => convertToPrimary(1, loan.currency, unit, rate);
+        const made = await api.addRepayments(splitRepayment(loans, amount, worth).map((part) => ({ ...rest, ...part })));
+        changeLoans((l) => ({ ...l, repayments: [...l.repayments, ...made.filter((r) => r.loan_id === l.id)] }));
       },
       async undoRepayment(id: string) {
         await api.deleteRepayment(id);
-        await readLoans();
+        changeLoans((l) => ({ ...l, repayments: l.repayments.filter((r) => r.id !== id) }));
       },
       async saveIncome(id: string | null, input: api.IncomeInput) {
         putIncomes(id ? await api.updateIncome(id, input) : await api.createIncome(input));
       },
       async changeIncomeFrom(id: string, from: string, input: api.IncomeInput) {
-        // The new one first: if the second step fails there is one too many,
-        // which can be seen and deleted, rather than one lost.
-        const next = await api.createIncome({ ...input, starts_on: from });
-        putIncomes(next, await api.updateIncome(id, { ended_on: from }));
+        const next = await api.createIncome({ ...input, starts_on: from, anchor_day: input.anchor_day ?? anchorDayOf(input.starts_on) });
+        try {
+          // Ends now rather than on `from`, so today's is kept and none comes twice.
+          putIncomes(next, await api.updateIncome(id, { ended_on: shiftISODate(todayISO(), 1) }));
+        } catch (e) {
+          await api.deleteIncome(next.id).catch(() => putIncomes(next));
+          throw e;
+        }
       },
       async removeIncome(id: string) {
         await api.deleteIncome(id);
         change((had) => ({ incomes: had.incomes.filter((i) => i.id !== id) }));
       },
+      async switchCurrency(next: string) {
+        const now = todayISO();
+        const into = (n: number | null): number | null => (n === null ? null : round(convertToPrimary(n, currency, next, rate)));
+        const kept = countPockets(latest.current.methods, { ...latest.current, today: now, convert });
+        const save = (figure: (n: number | null) => number | null) => Promise.all(kept.map((p) => {
+          const { id, balance, credit_limit, billed, min_due, cost } = p.method;
+          const amount = p.now ?? balance;
+          if (amount === null) return credit_limit === null ? null : api.updatePaymentMethod(id, { credit_limit: figure(credit_limit) });
+          // Saving an amount counts it from this moment, so the bill has to be today's as well.
+          const made = lastMade(p.bills, now);
+          const last = billDay(p.method) === null ? { left: billed, min: min_due } : made ?? { left: 0, min: null };
+          return api.updatePaymentMethod(id, {
+            balance: figure(amount), credit_limit: figure(credit_limit), cost: figure(p.put ?? cost),
+            billed: figure(last.left), min_due: figure(last.min),
+          });
+        }));
+        try {
+          await save(into);
+          await changeCurrency(next);
+        } catch (e) {
+          await save((n) => n).catch(() => {});
+          throw e;
+        } finally {
+          await readMethods().catch(() => {});
+        }
+      },
     };
-  }, [currency, load]);
+  }, [currency, rate, convert, load, changeCurrency]);
 
   const methods = data.methods.length > 0 ? data.methods : HOLDING_METHODS;
   const pockets = useMemo(
-    () => countPockets(methods, { ...data, today, convert }),
-    [methods, data, today, convert],
+    () => countPockets(methods, { ...data, entries: all, today, convert }),
+    [methods, data, all, today, convert],
   );
 
   const value = useMemo<LedgerValue>(

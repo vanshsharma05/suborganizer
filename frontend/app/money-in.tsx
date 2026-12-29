@@ -30,13 +30,13 @@ export default function MoneyIn() {
     () => arrivals(incomes, firstDay(monthsEnding(monthOf(today), MONTHS)[0]), today, convert),
     [incomes, today, convert],
   );
-  /** Everything is listed, but only their own money adds up. */
+  /** Everything is listed, but only their own money that surely came adds up. */
   const counted = useMemo(() => {
     const mine = new Set(earnings.map((i) => i.id));
     return came.filter((a) => mine.has(a.income.id));
   }, [came, earnings]);
   const coming = useMemo(
-    () => nextMoves({ subs: [], pockets: [], incomes, loans, today, until: shiftISODate(today, DAYS_AHEAD), convert })
+    () => nextMoves({ entries: [], subs: [], pockets: [], incomes, loans, today, until: shiftISODate(today, DAYS_AHEAD), convert })
       // What arrives today is already counted above.
       .filter((m) => m.amount > 0 && (m.kind === 'debt' || m.on > today)),
     [incomes, loans, today, convert],
@@ -84,7 +84,7 @@ export default function MoneyIn() {
                     key={a.id}
                     lead={<Avatar name={a.income.name} />}
                     title={a.income.name}
-                    detail={[dayLabel(a.on, today), a.income.payment_method, !counted.includes(a) && 'left out'].filter(Boolean).join(', ')}
+                    detail={[dayLabel(a.on, today), a.income.payment_method, !a.income.sure ? 'not sure it came' : !counted.includes(a) && 'left out'].filter(Boolean).join(', ')}
                     right={<Text kind="strong" tone="good" tabular>+{money(a.amount)}</Text>}
                     onPress={() => router.push({ pathname: '/income', params: { id: a.income.id } })}
                     last={i === own.length - 1}

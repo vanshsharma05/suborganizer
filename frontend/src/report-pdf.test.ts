@@ -57,8 +57,12 @@ describe('statementHtml', () => {
     due_on: null, note: null, closed_on: null, payment_method: 'Cash', created_at: '',
     repayments: [{ id: 'r', amount: 2000, paid_on: '2026-12-10', payment_method: 'GPay', created_at: '' }],
   };
+  const money = (n: number): string => `${n < 0 ? '−' : ''}₹${Math.abs(n)}`;
+  const convert = (n: number, currency: string): number => (currency === 'USD' ? n * 90 : n);
+  const statement = (loans: Loan[]) =>
+    statementHtml({ loans, person: 'Rahul', owner: 'Asha', money, convert, today: '2026-12-29' });
   const html = (over: Partial<Loan> = {}) =>
-    statementHtml({ loans: [{ ...loan, ...over }], person: 'Rahul', owner: 'Asha', money: base.money, today: '29 Dec 2026' });
+    statement([{ ...loan, ...over }]);
 
   it('shows what was given, what came back and what is left', () => {
     expect(html()).toContain('Asha gave Rahul');
@@ -68,6 +72,20 @@ describe('statementHtml', () => {
   });
   it('swaps the names for borrowed money', () => {
     expect(html({ direction: 'borrowed' })).toContain('Asha still has to give back');
+    expect(html({ direction: 'borrowed' })).toContain('−₹2000');
   });
+  it('sets what was borrowed against what was lent', () => {
+    const both = statement([loan, { ...loan, id: 'b', direction: 'borrowed', amount: 7000, repayments: [] }]);
+    expect(both).toContain('Asha still has to give back');
+    expect(both).toContain('<div class="total">₹4000</div>');
+  });
+  it('counts dollars at what they are worth', () => {
+    expect(html({ currency: 'USD', amount: 100, repayments: [] })).toContain('<div class="total">₹9000</div>');
+  });
+  it('shows what was given up on', () => {
+    expect(html({ closed_on: '2026-12-20' })).toContain('Written off');
+    expect(html({ closed_on: '2026-12-20' })).toContain('All settled');
+  });
+  it('says which year', () => expect(html()).toContain('1 Dec 2026'));
   it('says so when it is settled', () => expect(html({ amount: 2000 })).toContain('All settled'));
 });

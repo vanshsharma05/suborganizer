@@ -23,7 +23,7 @@ yarn
 cp .env.example .env                                 # then fill it in
 eas build --platform android --profile development   # once, then install it
 yarn dev                                             # every time after that
-yarn check                                           # types, lint and tests
+yarn run check                                       # types, lint and tests
 ```
 
 The development build has its own package name, so it sits beside the real app.
@@ -67,8 +67,8 @@ docs/                  suborganizer.com, served by GitHub Pages
 store-assets/          store pictures and texts
 ```
 
-Files in `src/` with a `.test.ts` beside them have no React in them, which is
-what makes them testable.
+Most files in `src/` with a `.test.ts` beside them have no React in them, which
+is what makes them easy to test.
 
 ## Before you change something
 
@@ -85,7 +85,7 @@ phone, then refreshes. Waiting for a request there leaves people on a blank
 screen when the signal is bad.
 
 **Do not delete the pages in `docs/`.** Both stores link to the privacy and
-account deletion pages, and the app opens them.
+account deletion pages, and the app opens the privacy one.
 
 ## Releasing
 
@@ -97,7 +97,7 @@ cd frontend
 eas build --platform all --profile production
 eas submit --platform android --profile production --latest
 eas submit --platform ios --profile production --latest
-node scripts/appstore-submit.js <version> --notes "What changed"
+yarn submit:ios <version> --notes "What changed"
 ```
 
 The last line sends the iPhone build to review, once Apple has finished

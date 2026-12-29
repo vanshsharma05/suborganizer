@@ -31,6 +31,10 @@ const csv = (over: Partial<Parameters<typeof toCSV>[0]>): string =>
 const lines = (csv: string): string[] => csv.replace('\uFEFF', '').trim().split('\r\n');
 
 describe('toCSV', () => {
+  it('leaves a negative amount a number, not text', () => {
+    const minus: Pocket = { method: { ...newMethod('SBI', 'bank'), balance: -250 }, now: -250, bank: null, bills: [], due: null, put: null };
+    expect(csv({ pockets: [minus] })).toContain('"-250.00"');
+  });
   it('writes a header, then every subscription, then every spend', () => {
     const out = lines(csv({ subs: [sub()], expenses: [spend()] }));
     expect(out).toHaveLength(3);

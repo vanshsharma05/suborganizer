@@ -16,7 +16,7 @@ import { Button, Sheet } from './ui';
 
 const KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'] as const;
 
-/** Nine digits is ten crore short of the column's limit, and enough for anyone. */
+/** Nine digits is just under 100 crore, well inside the column's limit. */
 const MAX_DIGITS = 9;
 
 /** The amount after a key press. Exported for its tests. */
@@ -39,9 +39,9 @@ export function amountText(amount: string, currency: string): string {
 /** A stored amount as the keypad would have typed it. */
 export const toTyped = (amount: number): string => (amount > 0 ? String(Number(amount.toFixed(2))) : '');
 
-export function Keypad({ value, onChange, night = false }: {
-  value: string;
-  onChange: (next: string) => void;
+export function Keypad({ onType, night = false }: {
+  /** Given a change to what is there by then, so two fast keys never lose one. */
+  onType: (change: (had: string) => string) => void;
   /** On a dark panel. */
   night?: boolean;
 }) {
@@ -53,7 +53,7 @@ export function Keypad({ value, onChange, night = false }: {
       {KEYS.map((key) => (
         <Press
           key={key}
-          onPress={() => onChange(pressKey(value, key))}
+          onPress={() => onType((had) => pressKey(had, key))}
           scale={0.92}
           quick
           label={key === 'back' ? 'Delete' : key === '.' ? 'Decimal point' : key}
@@ -80,6 +80,8 @@ type EntryProps = {
   onRemove?: () => void;
   /** The largest amount that makes sense. */
   most?: number;
+  /** The last amount is still being saved. */
+  busy?: boolean;
   /** Allows nothing at all, for an empty wallet. */
   zero?: boolean;
   /** Another question, between the amount and the keys. */
@@ -94,13 +96,13 @@ export function AmountSheet({ open, title, onClose, ...entry }: EntryProps & {
 }) {
   return (
     <Sheet open={open} onClose={onClose} title={title}>
-      {open && <AmountEntry {...entry} />}
+      <AmountEntry {...entry} />
     </Sheet>
   );
 }
 
 /** Goes inside a sheet. Mounted fresh each time, so it always starts from `value`. */
-export function AmountEntry({ value, currency, saveLabel, most = Infinity, zero = false, onSave, onRemove, children }: EntryProps) {
+export function AmountEntry({ value, currency, saveLabel, most = Infinity, busy, zero = false, onSave, onRemove, children }: EntryProps) {
   const [typed, setTyped] = useState(() => toTyped(value));
   const amount = Number(typed);
   return (
@@ -110,8 +112,8 @@ export function AmountEntry({ value, currency, saveLabel, most = Infinity, zero 
       </Text>
       {amount > most && <Text kind="label" tone="bad" center>Only {amountText(toTyped(most), currency)} is left</Text>}
       {children}
-      <Keypad value={typed} onChange={setTyped} />
-      <Button label={saveLabel} onPress={() => onSave(amount)} disabled={amount > most || !(zero || amount > 0)} testID="amount-save" />
+      <Keypad onType={setTyped} />
+      <Button label={saveLabel} onPress={() => onSave(amount)} busy={busy} disabled={amount > most || !(zero || amount > 0)} testID="amount-save" />
       {onRemove && <Button label="Remove" look="plain" onPress={onRemove} />}
     </>
   );

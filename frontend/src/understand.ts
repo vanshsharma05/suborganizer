@@ -39,7 +39,9 @@ export type Draft = {
   failed?: boolean;
 };
 
-const MONTHS = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** Whole words only, so "2 markers" is not the 2nd of March. */
+const MONTH = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
 const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 /** A real day, or null for 31 February. */
@@ -48,7 +50,7 @@ function day(year: number, month: number, date: number): string | null {
   return at.getMonth() === month - 1 && at.getDate() === date ? toISODate(at) : null;
 }
 
-const monthNumber = (word: string): number => MONTHS.split('|').indexOf(word.slice(0, 3).toLowerCase()) + 1;
+const monthNumber = (word: string): number => MONTHS.indexOf(word.slice(0, 3).toLowerCase()) + 1;
 
 /** The year that puts a day nearest to today. */
 function nearest(month: number, date: number, today: string): string | null {
@@ -77,8 +79,8 @@ function findDay(text: string, today: string, ahead = false): Found | null {
     const on = day(Number(m[3].length === 2 ? `20${m[3]}` : m[3]), Number(m[2]), Number(m[1]));
     if (on) return { on, words: m[0] };
   }
-  m = text.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+(${MONTHS})[a-z]*(?:[\\s,'-]+(20\\d{2}))?\\b`, 'i'));
-  const other = text.match(new RegExp(`\\b(${MONTHS})[a-z]*\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?\\b`, 'i'));
+  m = text.match(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+(${MONTH})(?:[\\s,'-]+(20\\d{2}))?\\b`, 'i'));
+  const other = text.match(new RegExp(`\\b(${MONTH})\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(20\\d{2}))?\\b`, 'i'));
   if (!m && other) m = [other[0], other[2], other[1], other[3]] as unknown as RegExpMatchArray;
   if (m) {
     const [date, month] = [Number(m[1]), monthNumber(m[2])];
@@ -108,9 +110,12 @@ function findDay(text: string, today: string, ahead = false): Found | null {
 }
 
 const NUMBER = '(\\d{1,3}(?:,\\d{2,3})+(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)';
-const MARKED = new RegExp(`(?:₹|(?<![a-z])rs\\.?|(?<![a-z])inr\\.?)\\s*${NUMBER}\\s*(k|thousand|lakhs?|lacs?)?(?![\\d])`, 'i');
+const MARKED = new RegExp(`(?:₹|(?<![a-z])rs\\.?|(?<![a-z])inr\\.?)\\s*${NUMBER}(?:\\s*(k|thousand|lakhs?|lacs?)(?![a-z]))?(?!\\d)`, 'i');
 const AFTER = new RegExp(`\\b${NUMBER}\\s*(?:rs|rupees|/-|bucks)`, 'i');
-const PLAIN = new RegExp(`(?<![\\w.,])${NUMBER}\\s*(k|thousand|lakhs?|lacs?)?(?![\\w])`, 'i');
+const PLAIN = new RegExp(`(?<![\\w.,])${NUMBER}\\s*(k|thousand|lakhs?|lacs?)?(?![\\w])`, 'gi');
+
+/** Past this a bare number is a phone or an account, not a price. */
+const MOST_BARE = 10_000_000;
 
 function amountOf(m: RegExpMatchArray): number {
   const unit = m[2]?.toLowerCase() ?? '';
@@ -118,15 +123,19 @@ function amountOf(m: RegExpMatchArray): number {
   return Math.round(Number(m[1].replace(/,/g, '')) * times * 100) / 100;
 }
 
-/** The amount in a line, preferring one marked as money. */
+/** The amount in a line: one marked as money, or the largest, as "2 coffees 120" is 120. */
 function findAmount(text: string): { amount: number; words: string } | null {
-  const m = text.match(MARKED) ?? text.match(AFTER) ?? text.match(PLAIN);
+  const bare = [...text.matchAll(PLAIN)].sort((a, b) => amountOf(b) - amountOf(a));
+  const m = text.match(MARKED) ?? text.match(AFTER) ?? bare.find((x) => amountOf(x) < MOST_BARE) ?? bare[0];
   if (!m) return null;
   const amount = amountOf(m);
   return amount > 0 ? { amount, words: m[0] } : null;
 }
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Short for a method, but too close to other words to be a slip: "back" is not "Bank". */
+const PLAIN_NAMES = /^(?:cash|bank|card|wallet)$/i;
 
 /** The one that is meant. "HDFC" is the bank when there is an HDFC card as well. */
 function likeliest(some: readonly PaymentMethod[]): PaymentMethod | null {
@@ -159,7 +168,7 @@ function findMethods(text: string, methods: readonly PaymentMethod[]): { label: 
   }
   // "hdfx" is one letter from "HDFC".
   for (const word of rest.match(/\p{L}{4,}/gu) ?? []) {
-    const near = likeliest(methods.filter((m) => !found.some((f) => f.label === m.label)
+    const near = likeliest(methods.filter((m) => !found.some((f) => f.label === m.label) && !PLAIN_NAMES.test(m.label.split(' ')[0])
       && isTypo(word.toLowerCase(), m.label.split(' ')[0].toLowerCase())));
     if (near) take(near.label, new RegExp(`(?<![\\p{L}])${escaped(word)}(?![\\p{L}])`, 'u'));
   }
@@ -184,14 +193,15 @@ const KINDS: [DraftKind, RegExp][] = [
   ['lent', /\b(?:took|borrowed)\b.*\bfrom me\b/i],
   ['borrowed', /\b(?:lent|loaned) (?:me|us)\b/i],
   ['lent', /\b(?:lent|loaned|gave)\b/i],
-  ['borrowed', /\b(?:borrowed|took from|took .+ from)\b/i],
+  // "took a cab from the airport" is a spend.
+  ['borrowed', /\b(?:borrowed|took (?:from|(?:rs\.? ?|₹ ?|inr ?)?\d.* from|(?:a |some )?(?:loan|money|cash)\b.* from))\b/i],
   ['moved', /\b(?:moved|transfer(?:red)?|withdrew|withdrawn?|withdrawal|deposit(?:ed)?|atm|(?:credit )?card (?:bill|payment))\b/i],
   ['got', /\b(?:got|received|salary|credited|refund(?:ed)?|cash\s?back|interest|bonus|earned|stipend|pocket money)\b/i],
 ];
 
 /** What it means when somebody else did it: "Priya paid back 200" is money coming in. */
 const BY_THEM: Partial<Record<DraftKind, DraftKind>> = { gaveBack: 'gotBack', borrowed: 'lent', lent: 'borrowed' };
-const DEEDS = /\b(?:gave back|paid back|returned|repaid|gave|borrowed|lent|loaned)\b/i;
+const DEEDS = /\b(?:gave back|paid back|returned|repaid|gave|borrowed|took|lent|loaned)\b/i;
 
 /** Words that carry no name. Taken out of what is left. */
 const FILLER = /\b(?:i|we|my|me|the|a|an|of|for|on|at|in|to|from|by|with|via|using|through|was|is|and|spent|spend|paid|pay|bought|buy|sent|got|received|credited|lent|loaned|gave|borrowed|took|back|returned|repaid|due|till|until|before|moved|transferred|transfer|rs|rupees|inr|it|last|this)\b/gi;
@@ -201,7 +211,7 @@ const sentence = (text: string): string => {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 };
 
-const properName = (text: string): string => text.replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+const properName = (text: string): string => text.replace(/(?<![\p{L}\p{M}])\p{L}/gu, (c) => c.toUpperCase());
 
 /** One line someone typed. Null for an empty one. */
 export function readLine(line: string, today: string, methods: readonly PaymentMethod[]): Draft | null {
@@ -240,10 +250,10 @@ export function readLine(line: string, today: string, methods: readonly PaymentM
   }
 
   const words = sentence(rest.replace(FILLER, ' ').replace(/\b(?:withdrew|withdrawal|withdrawn|deposited|deposit|bill|payment)\b/gi, kind === 'moved' ? ' ' : '$&'));
-  const name = person ? properName(words) : words;
+  const name = person ? properName(sentence(words.replace(/\b(?:loan|money)\b/gi, ' '))) : words;
   return {
     kind, amount: money?.amount ?? null, name, on: on?.on ?? today, due, method, to, unsure,
-    category: kind === 'spent' ? guessCategory(`${name} ${line}`) ?? 'Other' : 'Other',
+    category: kind === 'spent' ? guessCategory(name) ?? guessCategory(line) ?? 'Other' : 'Other',
   };
 }
 
@@ -349,7 +359,8 @@ export function readScreenshot(blocks: readonly string[], today: string, methods
     amount: amountOf(found), name, on: day && day.on <= today ? day.on : today, due: null, method, to: null,
     category: incoming ? 'Other' : guessCategory(name) ?? 'Other',
     scanned: true,
-    ref: all.replace(/[ -]/g, '').match(/(?<!\d)\d{12}(?!\d)/)?.[0] ?? null,
+    // Twelve digits, but not a phone number with +91 in front.
+    ref: all.replace(/[ -]/g, '').match(/(?<![\d+])\d{12}(?!\d)/)?.[0] ?? null,
     failed: /\b(?:failed|declined|unsuccessful|pending|processing)\b/i.test(all),
   };
 }

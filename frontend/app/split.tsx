@@ -4,7 +4,7 @@ import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { AmountForm } from '@/src/amount-form';
 import { guessCategory } from '@/src/guess-category';
 import { useLedger } from '@/src/ledger';
-import { personKey } from '@/src/loans';
+import { peopleIn, personKey } from '@/src/loans';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
 import { DayPicker, MethodPicker } from '@/src/pickers';
 import { usePopup } from '@/src/popup';
@@ -22,7 +22,7 @@ const SUGGESTED = 8;
 export default function Split() {
   const s = useStyles();
   const close = useClose();
-  const { loans, methods, expenses, currency, today, money, saveExpense, saveLoans } = useLedger();
+  const { loans, methods, expenses, currency, today, money, saveExpense, removeExpense, saveLoans } = useLedger();
   const { done } = usePopup();
 
   const [typed, setTyped] = useState('');
@@ -39,14 +39,11 @@ export default function Split() {
   });
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  /** The first half was saved, so trying again must not save it twice. */
-  const spent = useRef(false);
+  /** The first half once it is saved, so trying again changes it and adds no other. */
+  const spent = useRef<string | null>(null);
 
   /** Friends written down before, most recent first. */
-  const friends = useMemo(() => {
-    const names = new Map(loans.map((l) => [personKey(l.person), l.person.trim()]));
-    return [...names.values()].slice(0, SUGGESTED);
-  }, [loans]);
+  const friends = useMemo(() => [...peopleIn(loans).values()].slice(0, SUGGESTED), [loans]);
   const offered = [...friends, ...people.filter((p) => !friends.includes(p))];
 
   const [mine = 0, ...theirs] = shares(Number(typed), people.length + 1);
@@ -67,19 +64,23 @@ export default function Split() {
   };
 
   const save = async (): Promise<void> => {
+    if (name.trim() !== '') return setProblem(`Add ${name.trim()} first, or clear the name.`);
     if (people.length === 0) return setProblem('Pick who shared it with you.');
     setBusy(true);
     setProblem(null);
     const title = what.trim() || 'Shared bill';
     const loan = { currency, given_on: on, due_on: null, note: title, closed_on: null };
     try {
-      if (own > 0 && !spent.current) {
-        await saveExpense(null, {
+      if (own > 0) {
+        spent.current = await saveExpense(spent.current, {
           merchant: title, amount: own, currency, spent_on: on, category: guessCategory(title) ?? 'Other',
           // A friend paid, so nothing has left the wallet yet.
           payment_method: payer ? null : method, for_work: false, excluded: false, posted_on: null, message_id: null, notes: null,
         });
-        spent.current = true;
+      }
+      else if (spent.current) {
+        await removeExpense(spent.current);
+        spent.current = null;
       }
       await saveLoans(payer
         ? [{ ...loan, person: payer, direction: 'borrowed', amount: own, payment_method: null }]

@@ -8,7 +8,7 @@
 
 import Ionicons from '@expo/vector-icons/Ionicons';
 import React, { useState } from 'react';
-import { ActivityIndicator, Platform, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { PLANS, type PlanId } from './entitlements';
 import { Dawn } from './glow';
 import { Press } from './motion';
@@ -41,26 +41,24 @@ const PLAN_TEXT: Record<PlanId, { title: string; per: string }> = {
   monthly: { title: 'Monthly', per: 'a month' },
 };
 
-export function Paywall({ want, worth, onClose, onBought }: {
+export function Paywall({ want, worth, onClose }: {
   /** Null keeps it closed. */
   want: Want | null;
   /** The yearly saving still hidden, already written as money. */
   worth?: string;
   onClose: () => void;
-  onBought?: () => void;
 }) {
   return (
     <Sheet open={want !== null} onClose={onClose}>
-      {want && <Offer want={want} worth={worth} onClose={onClose} onBought={onBought} />}
+      {want && <Offer want={want} worth={worth} onClose={onClose} />}
     </Sheet>
   );
 }
 
-function Offer({ want, worth, onClose, onBought }: {
+function Offer({ want, worth, onClose }: {
   want: Want;
   worth?: string;
   onClose: () => void;
-  onBought?: () => void;
 }) {
   const s = useStyles();
   const { color } = useTheme();
@@ -75,8 +73,10 @@ function Offer({ want, worth, onClose, onBought }: {
   const plan = plans[chosen] ?? (offered[0] && plans[offered[0]]);
   const store = Platform.OS === 'ios' ? 'the App Store' : 'Google Play';
 
+  // Nothing is locked while there is nothing to buy, so this is never opened without one.
+  if (!plan) return null;
+
   const purchase = async (): Promise<void> => {
-    if (!plan) return;
     setProblem(null);
     setBusy('buy');
     const result = await buy(plan.id);
@@ -84,7 +84,6 @@ function Offer({ want, worth, onClose, onBought }: {
     if (result.status === 'purchased') {
       onClose();
       done('You have Pro', 'pro');
-      onBought?.();
     } else if (result.status !== 'cancelled') {
       setProblem(result.reason);
     }
@@ -131,7 +130,7 @@ function Offer({ want, worth, onClose, onBought }: {
 
       <View style={s.plans} accessibilityRole="radiogroup">
         {offered.map((id) => {
-          const on = id === plan?.id;
+          const on = id === plan.id;
           const { price, trialDays } = plans[id]!;
           return (
             <Press
@@ -163,24 +162,18 @@ function Offer({ want, worth, onClose, onBought }: {
 
       {problem && <Notice text={problem} />}
 
-      {plan ? (
-        <>
-          <Button
-            label={plan.trialDays > 0 ? `Try ${plan.trialDays} days free` : 'Get Pro'}
-            onPress={() => void purchase()}
-            busy={busy === 'buy'}
-            disabled={busy !== null}
-            testID="paywall-buy"
-          />
-          <Text kind="small" tone="muted" center>
-            {plan.trialDays > 0
-              ? `Free for ${plan.trialDays} days, then ${plan.price} ${PLAN_TEXT[plan.id].per} until you cancel. Cancel in ${store} before then and you pay nothing.`
-              : `${plan.price} ${PLAN_TEXT[plan.id].per}, renewing until you cancel. Cancel any time in ${store}.`}
-          </Text>
-        </>
-      ) : (
-        <ActivityIndicator color={color.accent} />
-      )}
+      <Button
+        label={plan.trialDays > 0 ? `Try ${plan.trialDays} days free` : 'Get Pro'}
+        onPress={() => void purchase()}
+        busy={busy === 'buy'}
+        disabled={busy !== null}
+        testID="paywall-buy"
+      />
+      <Text kind="small" tone="muted" center>
+        {plan.trialDays > 0
+          ? `Free for ${plan.trialDays} days, then ${plan.price} ${PLAN_TEXT[plan.id].per} until you cancel. Cancel in ${store} before then and you pay nothing.`
+          : `${plan.price} ${PLAN_TEXT[plan.id].per}, renewing until you cancel. Cancel any time in ${store}.`}
+      </Text>
 
       <View style={s.bottom}>
         <Button

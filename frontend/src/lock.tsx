@@ -6,7 +6,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as LocalAuthentication from 'expo-local-authentication';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Platform, StyleSheet, View } from 'react-native';
+import { AppState, BackHandler, Platform, StyleSheet, View } from 'react-native';
 import Animated, { FadeOut } from 'react-native-reanimated';
 import { useAuth } from './auth-context';
 import { Dawn } from './glow';
@@ -76,6 +76,16 @@ export function LockProvider({ children }: { children: React.ReactNode }) {
     if (locked && AppState.currentState === 'active') void unlock();
   }, [locked, unlock]);
 
+  // Going back would move about in the pages underneath.
+  useEffect(() => {
+    if (!locked) return;
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      BackHandler.exitApp();
+      return true;
+    });
+    return () => back.remove();
+  }, [locked]);
+
   useEffect(() => {
     const listener = AppState.addEventListener('change', (state) => {
       if (state === 'background') left.current = Date.now();
@@ -97,7 +107,9 @@ export function LockProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo(() => ({ on, change }), [on, change]);
   return (
     <Ctx.Provider value={value}>
-      <Locked.Provider value={locked}>{children}</Locked.Provider>
+      <View style={styles.fill} accessibilityElementsHidden={locked} importantForAccessibility={locked ? 'no-hide-descendants' : 'auto'}>
+        <Locked.Provider value={locked}>{children}</Locked.Provider>
+      </View>
       {locked && (
         <Animated.View exiting={FadeOut.duration(220)} style={StyleSheet.absoluteFill} accessibilityViewIsModal>
           <Dawn sparks={10} />
@@ -113,6 +125,7 @@ export function LockProvider({ children }: { children: React.ReactNode }) {
 }
 
 const styles = StyleSheet.create({
+  fill: { flex: 1 },
   middle: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 32 },
   button: { alignSelf: 'stretch', maxWidth: 320 },
 });

@@ -9,8 +9,8 @@ import type { PaymentMethod } from './payment-methods';
 
 const KEY = 'ledger.snapshot.v2';
 
-/** Android refuses to read back a stored value over about 2 MB. */
-const MAX_EXPENSES = 1500;
+/** About half of the 2 MB past which Android will not read a value back. */
+const MAX_EXPENSES = 3000;
 
 export type LedgerData = {
   subs: Subscription[];

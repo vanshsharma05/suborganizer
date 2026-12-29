@@ -4,10 +4,11 @@ import React, { useMemo, useState } from 'react';
 import { Linking, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition, ZoomIn } from 'react-native-reanimated';
 import type { Loan } from '@/src/api';
+import { FALLBACK_NAME } from '@/src/apple';
 import { useAuth } from '@/src/auth-context';
 import { fmtMoney } from '@/src/currency';
 import { AmountSheet } from '@/src/keypad';
-import { dayLabel, fullDay, shortDay } from '@/src/labels';
+import { dayLabel, dayWords, fullDay, onDay, shortDay } from '@/src/labels';
 import { Panel } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
 import { openDebts, owedOn, personKey, reminderText, type Debt } from '@/src/loans';
@@ -38,7 +39,7 @@ export default function Person() {
     return (
       <Screen header={<Header />}>
         {ready && (
-          <Empty icon="people" title="Nothing here any more" body="It may have been deleted on another phone." action="See everyone" onAction={() => router.replace('/people')} />
+          <Empty icon="people" title="Nothing here any more" body="It was deleted, or the name was changed." action="See everyone" onAction={() => router.dismissTo('/people')} />
         )}
       </Screen>
     );
@@ -52,7 +53,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
   const { width } = useWindowDimensions();
   const router = useRouter();
   const { user } = useAuth();
-  const { today, currency, money, settle, undoRepayment, giveUpOn } = useLedger();
+  const { today, currency, money, convert, settle, undoRepayment, giveUpOn } = useLedger();
   const { ask, done } = usePopup();
   const { make, busy, problem: pdfProblem, locked, unlock } = usePdf();
   const [settling, setSettling] = useState<Debt | null>(null);
@@ -65,11 +66,10 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
     work.then(() => done(said, what, undo), (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
   };
 
-  /** A debt can hold two currencies; a repayment is always in one. */
-  const unit = settling?.loans[0].currency ?? currency;
-  const owed = settling
-    ? settling.loans.filter((l) => l.currency === unit).reduce((n, l) => n + owedOn(l), 0)
-    : 0;
+  /** Paid back in the currency it was lent in, or in their own when there are two. */
+  const units = new Set(settling?.loans.map((l) => l.currency));
+  const [unit] = units.size === 1 ? [...units] : [currency];
+  const owed = !settling ? 0 : units.size === 1 ? settling.loans.reduce((n, l) => n + owedOn(l), 0) : settling.amount;
 
   const remind = (debt: Debt): void => {
     const text = reminderText(debt, money, shortDay);
@@ -125,7 +125,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
               <BigAmount value={debt.amount} currency={currency} width={width - GUTTER * 2 - 40} most={64} center />
               <View style={[s.when, late && s.whenLate]}>
                 <Text kind="label" tone={late ? 'onNight' : 'onPanel'}>
-                  {debt.due === null ? 'No date set' : late ? whenLabel(debt.days!) : `By ${dayLabel(debt.due, today)}`}
+                  {debt.due === null ? 'No date set' : late ? whenLabel(debt.days!) : `By ${dayWords(debt.due, today)}`}
                 </Text>
               </View>
               <Button
@@ -164,14 +164,14 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
                     {[loan.note, dayLabel(loan.given_on, today), loan.payment_method].filter(Boolean).join(', ')}
                   </Text>
                 </View>
-                {owedOn(loan) === 0
+                {owedOn(loan) === 0 && !loan.closed_on
                   ? <Ionicons name="checkmark-circle" size={24} color={color.good} />
                   : <Ionicons name="pencil" size={18} color={color.accent} />}
               </View>
             </Press>
             {loan.closed_on && (
               <View style={[s.line, s.back]}>
-                <Text kind="label" tone="muted" style={s.fill}>Written off {dayLabel(loan.closed_on, today)}</Text>
+                <Text kind="label" tone="muted" style={s.fill}>Written off {onDay(loan.closed_on, today)}</Text>
                 <Press onPress={() => run(giveUpOn([loan], null), 'Expecting it again', 'undone')} hitSlop={14} testID="loan-reopen">
                   <Text kind="label" tone="accent">Expect it again</Text>
                 </Press>
@@ -204,11 +204,8 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
           value={busy ? 'Making it' : 'PDF'}
           last
           onPress={() => {
-            const direction = debts[0]?.direction ?? loans[0].direction;
-            void make('statement', `Account of ${name}`, () => statementHtml({
-              loans: loans.filter((l) => l.direction === direction),
-              person: name, owner: user?.name ?? '', money, today: fullDay(today),
-            }));
+            const owner = user?.name && user.name !== FALLBACK_NAME ? user.name : 'The sender';
+            void make('statement', `Account of ${name}`, () => statementHtml({ loans, person: name, owner, money, convert, today }));
           }}
           testID="person-pdf"
         />
@@ -228,7 +225,7 @@ function Account({ loans, debts }: { loans: readonly Loan[]; debts: readonly Deb
         }}
         onClose={() => setSettling(null)}
       >
-        <MethodPicker value={method} onChange={setMethod} />
+        <MethodPicker value={method} onChange={setMethod} onLeave={() => setSettling(null)} />
       </AmountSheet>
       <Paywall want={locked} onClose={unlock} />
     </Screen>

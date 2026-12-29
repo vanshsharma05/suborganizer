@@ -9,7 +9,7 @@ import { describeAppleError, greetingName, nameToStore, wasCancelled } from './a
 import { purgeSessionData } from './session-data';
 import { describeError, supabase } from './supabase';
 import { clearReminders } from './notifications';
-import { fetchProfile, setDisplayName, type User } from './api';
+import { fetchProfile, setDisplayName, updatePrimaryCurrency, type User } from './api';
 
 /**
  * The URL scheme this build actually owns.
@@ -56,7 +56,8 @@ type AuthCtx = {
   /** Sets a new password for the session a recovery link opened. */
   updatePassword: (password: string) => Promise<void>;
   logout: () => Promise<void>;
-  refreshUser: () => Promise<void>;
+  /** Saves the currency they count in. */
+  changeCurrency: (next: string) => Promise<void>;
 };
 
 const Ctx = createContext<AuthCtx | null>(null);
@@ -84,10 +85,9 @@ function userFromSession(u: {
     // greetingName rather than a plain fallback to the local part: an Apple user
     // who chose "Hide My Email" has ten characters of hex there. See apple.ts.
     name: greetingName({ storedName: named, email: u.email }),
-    // Deliberately conservative defaults. Both are overwritten by fetchProfile;
-    // guessing "pro" from a stale token would unlock paid UI on a cold start.
+    // Said by fetchProfile. Guessing "pro" would open what is paid for on a cold start.
     is_pro: false,
-    primary_currency: 'INR',
+    primary_currency: typeof meta.primary_currency === 'string' ? meta.primary_currency : 'INR',
   };
 }
 
@@ -118,6 +118,8 @@ async function nativeGoogleIdToken(): Promise<string | null | 'cancelled'> {
     });
 
     await GoogleSignin.hasPlayServices({ showPlayServicesUpdateDialog: false });
+    // Forgets the last account, so someone who signed out can pick another one.
+    await GoogleSignin.signOut().catch(() => {});
     const result = await GoogleSignin.signIn();
 
     if (result.type === 'cancelled') return 'cancelled';
@@ -142,7 +144,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Null means Supabase says there is no user. A thrown error means the
       // request failed, which is not the same thing and must not sign anyone
       // out — that is how a patchy connection used to look like a logout.
-      if (profile) setUser(profile);
+      // A late answer must not bring back someone who has signed out since.
+      if (profile) setUser((now) => (now?.id === profile.id ? profile : now));
     } catch {
       // Keep whatever the session already told us about this user.
     }
@@ -153,8 +156,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let settled = false;
 
     /**
-     * Clear the loading gate. The launch screen stays up until this happens, so it must not depend on any request
-     * completing — see BOOT_TIMEOUT_MS.
+     * Clear the loading gate. The launch screen stays up until this happens, so
+     * it must not depend on any request completing: see BOOT_TIMEOUT_MS.
      */
     const settle = (): void => {
       if (!active || settled) return;
@@ -184,8 +187,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser((prev) => (prev?.id === sessionUser.id ? prev : userFromSession(sessionUser)));
       settle();
 
-      // A refresh every hour delivers TOKEN_REFRESHED with the same user;
-      // re-pulling the whole list each time would be pointless traffic.
+      // Every hour the same user arrives again with a new token. Nothing to fetch.
       if (event === 'TOKEN_REFRESHED' && hydratedFor.current === sessionUser.id) return;
       hydratedFor.current = sessionUser.id;
 
@@ -200,14 +202,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [refreshUser]);
 
+  /** Shown at once. Until it is, choosing again would convert everything twice. */
+  const changeCurrency = useCallback(async (next: string) => {
+    await updatePrimaryCurrency(next);
+    setUser((now) => (now ? { ...now, primary_currency: next } : now));
+    void refreshUser();
+  }, [refreshUser]);
+
   const signInWithEmail = useCallback(async (email: string, password: string) => {
     const { error } = await supabase.auth.signInWithPassword({
       email: email.trim(),
       password,
     });
-    // supabase-js returns transport failures in `error` rather than throwing, so
-    // a timeout arrives here as the string "Aborted". Translate it, or the login
-    // screen tells the user something meaningless about their password.
+    // A dropped connection arrives in `error` as well, and must not read as a
+    // problem with the password.
     if (error) throw new Error(describeError(error, 'Could not sign in.'));
   }, []);
 
@@ -246,9 +254,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
    *
    * The fallback is not defensive padding. Native sign-in on Android checks the
    * app's signing fingerprint against an Android OAuth client, and this app is
-   * signed by Play with a key whose SHA-1 may not be registered — the runbook
-   * flags it as unverified. If it is missing, the native call fails with
-   * DEVELOPER_ERROR and this quietly does what it has always done. Register the
+   * signed by Play. If that key's SHA-1 is not registered, the native call fails
+   * with DEVELOPER_ERROR and the browser opens instead. Register the
    * fingerprint and native starts working on its own, with no new build.
    */
   const signInWithGoogle = useCallback(async () => {
@@ -407,7 +414,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await supabase.auth.signOut().catch(() => {
+    // This phone only. Another one they use stays signed in.
+    await supabase.auth.signOut({ scope: 'local' }).catch(() => {
       // Already invalid server-side, or offline. The local state below is what
       // decides what the user sees, so a failure here must not strand them
       // signed in on a screen they asked to leave.
@@ -431,11 +439,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       resetPassword,
       updatePassword,
       logout,
-      refreshUser,
+      changeCurrency,
     }),
     [
       user, loading, signInWithEmail, signUpWithEmail, signInWithGoogle, signInWithApple,
-      resetPassword, updatePassword, logout, refreshUser,
+      resetPassword, updatePassword, logout, changeCurrency,
     ],
   );
 

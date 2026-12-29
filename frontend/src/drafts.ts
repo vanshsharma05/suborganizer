@@ -2,14 +2,12 @@
 
 import type { ExpenseInput, IncomeInput, LoanInput, RepaymentInput, TransferInput } from './api';
 import { categoryOf } from './categories';
-import type { Debt } from './loans';
-import { personKey } from './loans';
-import type { Draft } from './understand';
-import { sameName } from './understand';
+import { personKey, type Debt } from './loans';
+import { sameName, type Draft } from './understand';
 
 type Savers = {
   currency: string;
-  saveExpense: (id: null, input: ExpenseInput) => Promise<void>;
+  saveExpense: (id: null, input: ExpenseInput) => Promise<unknown>;
   saveIncome: (id: null, input: IncomeInput) => Promise<void>;
   saveLoan: (id: null, input: LoanInput) => Promise<void>;
   moveMoney: (input: TransferInput) => Promise<void>;
@@ -24,10 +22,11 @@ export async function saveDraft(draft: Draft, debts: readonly Debt[], to: Savers
 
   switch (kind) {
     case 'spent':
-      return to.saveExpense(null, {
+      await to.saveExpense(null, {
         merchant: name || categoryOf(draft.category).label, amount, currency, spent_on: on, category: draft.category, payment_method,
         for_work: false, excluded: false, posted_on: null, message_id: draft.ref ?? null, notes: null,
       });
+      return;
     case 'got':
       return to.saveIncome(null, {
         name: name || 'Money in', amount, currency, starts_on: on, repeats: 'once', ended_on: null, sure: true, excluded: false, payment_method,

@@ -6,21 +6,22 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useRouter, type Href } from 'expo-router';
 import React from 'react';
-import { View } from 'react-native';
+import { ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, { Extrapolation, interpolate, useAnimatedStyle, type SharedValue } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Press, Shade } from './motion';
 import { Text } from './text';
 import { GUTTER, NAV, radius, themed, useTheme } from './theme';
 import type { Icon } from './ui';
 
 const CHOICES: { label: string; detail: string; icon: Icon; href: Href; id: string }[] = [
-  { id: 'got', label: 'I got money', detail: 'Salary, a gift, a refund', icon: 'arrow-down', href: '/income' },
+  { id: 'got', label: 'I got money', detail: 'Salary, gift, refund', icon: 'arrow-down', href: '/income' },
   { id: 'spent', label: 'I spent', detail: 'Cash, card or UPI', icon: 'arrow-up', href: '/add' },
   { id: 'lent', label: 'I lent', detail: 'A friend owes me', icon: 'person-add', href: '/lend' },
   { id: 'borrowed', label: 'I borrowed', detail: 'I owe a friend', icon: 'person-remove', href: { pathname: '/lend', params: { direction: 'borrowed' } } },
   { id: 'moved', label: 'I moved money', detail: 'ATM, bank, card bill', icon: 'swap-horizontal', href: '/move' },
   { id: 'split', label: 'Split a bill', detail: 'Dinner, cab, a trip', icon: 'git-branch', href: '/split' },
-  { id: 'repeats', label: 'It repeats', detail: 'Rent, Netflix, an EMI', icon: 'repeat', href: { pathname: '/subscription/[id]', params: { id: 'new' } } },
+  { id: 'repeats', label: 'It repeats', detail: 'Rent, Netflix, EMI', icon: 'repeat', href: { pathname: '/subscription/[id]', params: { id: 'new' } } },
   { id: 'scan', label: 'Screenshot', detail: 'Read a payment', icon: 'image', href: { pathname: '/quick', params: { scan: '1' } } },
 ];
 
@@ -38,6 +39,10 @@ export function AddMenu({ shown, open, bottom, onClose }: {
   const s = useStyles();
   const router = useRouter();
   const { color } = useTheme();
+  const { height } = useWindowDimensions();
+  const { top } = useSafeAreaInsets();
+  /** Where the bar and the gap around it end. */
+  const floor = bottom + NAV.height + NAV.gap * 2;
   const go = (href: Href): void => {
     onClose();
     router.push(href);
@@ -55,7 +60,13 @@ export function AddMenu({ shown, open, bottom, onClose }: {
       <Animated.View style={[s.fill, s.shade, shade]}>
         <Shade onPress={onClose} />
       </Animated.View>
-      <View style={[s.choices, { bottom: bottom + NAV.height + NAV.gap * 2 }]} pointerEvents={open ? 'box-none' : 'none'}>
+      {/* Large text on a small phone can need more room than there is. */}
+      <ScrollView
+        style={[s.choices, { bottom: floor, maxHeight: height - top - 8 - floor }]}
+        contentContainerStyle={s.list}
+        bounces={false}
+        showsVerticalScrollIndicator={false}
+      >
         <Rising order={ROWS.length} shown={shown}>
           <Press onPress={() => go('/quick')} style={[s.choice, s.type]} label="Type it. Lunch 250 gpay" testID="add-type">
             <View style={[s.icon, s.warm]}><Ionicons name="create" size={22} color={color.onOrange} /></View>
@@ -72,15 +83,15 @@ export function AddMenu({ shown, open, bottom, onClose }: {
                 <Press key={c.id} onPress={() => go(c.href)} style={[s.choice, s.half]} label={`${c.label}. ${c.detail}`} testID={`add-${c.id}`}>
                   <View style={s.icon}><Ionicons name={c.icon} size={20} color={color.onPanel} /></View>
                   <View>
-                    <Text kind="strong" numberOfLines={1} maxFontSizeMultiplier={1.15}>{c.label}</Text>
-                    <Text kind="small" tone="muted" numberOfLines={1} maxFontSizeMultiplier={1.1}>{c.detail}</Text>
+                    <Text kind="strong" fit maxFontSizeMultiplier={1.15}>{c.label}</Text>
+                    <Text kind="small" tone="muted" maxFontSizeMultiplier={1.1}>{c.detail}</Text>
                   </View>
                 </Press>
               ))}
             </View>
           </Rising>
         ))}
-      </View>
+      </ScrollView>
     </View>
   );
 }
@@ -99,7 +110,8 @@ function Rising({ order, shown, children }: { order: number; shown: SharedValue<
 const useStyles = themed((t) => ({
   fill: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
   shade: { backgroundColor: t.color.scrim },
-  choices: { position: 'absolute', left: GUTTER, right: GUTTER, gap: 8 },
+  choices: { position: 'absolute', left: GUTTER, right: GUTTER },
+  list: { gap: 8 },
   row: { flexDirection: 'row', gap: 8 },
   choice: { padding: 14, borderRadius: radius.lg, backgroundColor: t.color.card },
   half: { flex: 1, gap: 8 },

@@ -16,9 +16,9 @@
  *   deferred and letting the listener resolve it.
  *
  *   An unacknowledged purchase is refunded. Play treats "acknowledged" as "the
- *   app gave the user their goods"; skip `finishTransaction` and Play claws the
- *   money back — three days for a one-time product, and for a subscription the
- *   whole thing is voided. So it is called before we resolve, not after.
+ *   app gave the user their goods"; without `finishTransaction` it gives the
+ *   money back after three days and ends the subscription. So it is called
+ *   before we resolve, and again on every launch for one that was missed.
  *
  *   `isConsumable: false` is what makes a subscription acknowledge rather than
  *   consume. Consuming a subscription is not a recoverable mistake.
@@ -98,9 +98,8 @@ function connect(): Promise<boolean> {
 
     return true;
   })().catch(() => {
-    // Leave `connecting` resolved-false rather than null: retrying a broken
-    // connection on every render would spin, and the buy button is already
-    // disabled by `available` being false.
+    // Forgotten, so the next thing that needs Play tries again.
+    connecting = null;
     return false;
   });
 
@@ -115,18 +114,20 @@ function tokenOf(p: IapPurchase): string {
   return typeof found === 'string' ? found : '';
 }
 
-async function handlePurchase(purchase: IapPurchase): Promise<void> {
-  try {
-    // Before resolving, always. An unacknowledged subscription is voided by Play
-    // and the user is left having paid for nothing — the one failure here that
-    // costs real money. `isConsumable: false` acknowledges; true would consume,
-    // which for a subscription is unrecoverable.
-    await finishTransaction({ purchase, isConsumable: false });
-  } catch {
-    // The subscription is still real and Play will replay the transaction on the
-    // next launch, where this runs again. Blocking the user on it would be worse.
-  }
+/**
+ * Tells Play the subscription was delivered. `isConsumable: false` acknowledges;
+ * true would consume it, which cannot be undone. A failure is left for the next
+ * launch, when `active` finds it still waiting.
+ */
+const acknowledge = (purchase: IapPurchase): Promise<void> =>
+  finishTransaction({ purchase, isConsumable: false }).catch(() => {});
 
+async function handlePurchase(purchase: IapPurchase): Promise<void> {
+  // A UPI payment or a slow bank. Nothing has been paid yet.
+  if (purchase.purchaseState === 'pending') {
+    return settle({ status: 'failed', reason: 'Your payment is still being confirmed. Pro opens by itself once it goes through.' });
+  }
+  await acknowledge(purchase);
   const token = tokenOf(purchase);
 
   settle(
@@ -177,9 +178,8 @@ async function loadPlans(): Promise<Plan[]> {
 }
 
 export const playStore: Store = {
-  // Play Billing is Android-only. iOS would go through StoreKit, which expo-iap
-  // also covers, but there is no iOS build to test it against — claiming support
-  // we have never run is how you ship a broken buy button.
+  // Play Billing is Android-only. Nothing is sold on iPhone: that would go
+  // through StoreKit, which expo-iap also covers but nobody has tried here yet.
   available: Platform.OS === 'android',
 
   plans: async (): Promise<Plan[]> => {
@@ -188,9 +188,8 @@ export const playStore: Store = {
   },
 
   active: async (): Promise<Purchase | null> => {
-    // Deliberately throws rather than returning null when the connection is
-    // down. See readActive in billing.ts: null revokes access and an error must
-    // not, so the two cases cannot be collapsed here.
+    // Throws rather than returning null when the connection is down. Null takes
+    // access away and an error must not: see purchases.tsx.
     if (!(await connect())) throw new Error('Google Play is not available.');
 
     const purchases = await getAvailablePurchases();
@@ -199,8 +198,11 @@ export const playStore: Store = {
     // Play returns only live subscriptions, so the first one carrying our
     // product ID is the answer. There is never more than one: Play replaces a
     // base plan in place rather than stacking a second subscription alongside.
-    const mine = list.find((p) => p.productId === SUBSCRIPTION_ID);
+    const mine = list.find((p) => p.productId === SUBSCRIPTION_ID && p.purchaseState !== 'pending');
     if (!mine) return null;
+
+    // Paid while the app was closed, or never confirmed. Play would refund it.
+    if ('isAcknowledgedAndroid' in mine && mine.isAcknowledgedAndroid === false) await acknowledge(mine);
 
     const token = tokenOf(mine);
     return token ? { planId: planOf(mine), token } : null;

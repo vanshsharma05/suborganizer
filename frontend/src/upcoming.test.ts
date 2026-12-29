@@ -34,6 +34,13 @@ describe('needsAnswer', () => {
     expect(needsAnswer([sub()], TODAY)).toHaveLength(1);
     expect(needsAnswer([sub({ reminder_days_before: 1 })], TODAY)).toHaveLength(0);
   });
+  it('asks again about the renewal after one that was kept', () => {
+    // Kept on the 20th, so quiet until the 23rd.
+    const kept = sub({ snoozed_until: '2026-12-23' });
+    expect(needsAnswer([kept], '2026-12-22')).toHaveLength(0);
+    expect(needsAnswer([kept], '2027-01-18')).toHaveLength(0);
+    expect(needsAnswer([kept], '2027-01-19')).toHaveLength(1);
+  });
   it('stays quiet while snoozed', () => {
     expect(needsAnswer([sub({ snoozed_until: '2026-12-21' })], TODAY)).toHaveLength(0);
     expect(needsAnswer([sub({ snoozed_until: TODAY })], TODAY)).toHaveLength(1);

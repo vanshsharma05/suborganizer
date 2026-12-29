@@ -1,6 +1,5 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import * as AppleAuthentication from 'expo-apple-authentication';
-import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Linking, Platform, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, FadeInDown } from 'react-native-reanimated';
@@ -58,7 +57,6 @@ export default function SignIn() {
 
   return (
     <View style={s.page}>
-      <StatusBar style="auto" />
       <Dawn sparks={16} />
       <ScrollView
         bounces={false}
@@ -100,7 +98,7 @@ export default function SignIn() {
             style={s.white}
             testID="auth-google"
           >
-            {busy ? <ActivityIndicator color={color.violet} /> : (
+            {busy === 'google' ? <ActivityIndicator color={color.violet} /> : (
               <>
                 <Ionicons name="logo-google" size={20} color="#0F0E14" />
                 <Text kind="strong" style={s.dark}>Continue with Google</Text>
@@ -166,8 +164,6 @@ function Receipt({ tight }: { tight: boolean }) {
 // ------------------------------------------------------------------ email --
 
 function EmailForm() {
-  const s = useStyles();
-  const { color } = useTheme();
   const { signInWithEmail, signUpWithEmail, resetPassword } = useAuth();
   const [mode, setMode] = useState<'in' | 'new'>('in');
   const [name, setName] = useState('');
@@ -181,6 +177,7 @@ function EmailForm() {
   const address = email.trim();
 
   const run = async (work: () => Promise<Message | null>): Promise<void> => {
+    if (busy) return;
     setBusy(true);
     setMessage(null);
     try {
@@ -205,7 +202,7 @@ function EmailForm() {
       const { needsConfirmation } = await signUpWithEmail(name, address, password);
       if (!needsConfirmation) return null;
       setMode('in');
-      return { tone: 'good', text: `We sent a link to ${address}. Open it, then sign in here.` };
+      return { tone: 'good', text: `If ${address} is new here, a link is on its way to it. Open it, then sign in. If you already have an account, just sign in.` };
     });
   };
 
@@ -258,23 +255,19 @@ function EmailForm() {
         onSubmitEditing={() => passwordField.current?.focus()}
         testID="auth-address"
       />
-      <View>
-        <Field
-          ref={passwordField}
-          label="Password"
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry={!reveal}
-          autoCapitalize="none"
-          autoComplete={mode === 'new' ? 'new-password' : 'current-password'}
-          returnKeyType="go"
-          onSubmitEditing={submit}
-          testID="auth-password"
-        />
-        <Press onPress={() => setReveal(!reveal)} label={reveal ? 'Hide password' : 'Show password'} style={s.eye}>
-          <Ionicons name={reveal ? 'eye-off-outline' : 'eye-outline'} size={22} color={color.soft} />
-        </Press>
-      </View>
+      <Field
+        ref={passwordField}
+        label="Password"
+        value={password}
+        onChangeText={setPassword}
+        secureTextEntry={!reveal}
+        autoCapitalize="none"
+        autoComplete={mode === 'new' ? 'new-password' : 'current-password'}
+        returnKeyType="go"
+        onSubmitEditing={submit}
+        action={{ icon: reveal ? 'eye-off-outline' : 'eye-outline', label: reveal ? 'Hide password' : 'Show password', onPress: () => setReveal(!reveal) }}
+        testID="auth-password"
+      />
       <Button label={mode === 'in' ? 'Sign in' : 'Create account'} onPress={submit} busy={busy} testID="auth-submit" />
       {mode === 'in' && <Button label="I forgot my password" look="plain" onPress={forgot} disabled={busy} />}
     </>
@@ -315,5 +308,4 @@ const useStyles = themed((t) => ({
   },
   privacy: { paddingVertical: 6 },
   link: { textDecorationLine: 'underline' },
-  eye: { position: 'absolute', right: 6, top: 8, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
 }));

@@ -1,11 +1,11 @@
 import { addMonths, format, isSameMonth, startOfMonth } from 'date-fns';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'expo-router';
+import React, { useMemo, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import type { Subscription } from '@/src/api';
 import { monthlyCostOf } from '@/src/cycles';
-import { parseISODate, toISODate } from '@/src/dates';
 import { WEEKDAYS, weeksAround } from '@/src/date-sheet';
+import { parseISODate, toISODate } from '@/src/dates';
 import { isPaidOff, isRunning, paymentsLeft } from '@/src/instalments';
 import { dayLabel, shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
@@ -19,19 +19,14 @@ import { BrandIcon, Card, Empty, IconButton, Row, Screen, SectionTitle, Segmente
 
 const PER = { weekly: 'a week', monthly: 'a month', yearly: 'a year' } as const;
 
-type View_ = 'list' | 'calendar';
+type Look = 'list' | 'calendar';
 
 export default function Subscriptions() {
   const s = useStyles();
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const params = useLocalSearchParams<{ view?: View_ }>();
   const { subs, ready, currency, about, convert, today, refresh } = useLedger();
-  const [view, setView] = useState<View_>('list');
-
-  useEffect(() => {
-    if (params.view) setView(params.view);
-  }, [params.view]);
+  const [look, setLook] = useState<Look>('list');
 
   const now = parseISODate(today) ?? new Date();
   const active = subs.filter((x) => isRunning(x, today));
@@ -55,7 +50,6 @@ export default function Subscriptions() {
         </>
       }
     >
-
       {!ready ? (
         <View style={s.loading}>
           <Skeleton height={110} />
@@ -71,12 +65,12 @@ export default function Subscriptions() {
         />
       ) : (
         <>
-          <Segmented<View_>
+          <Segmented<Look>
             options={[{ value: 'list', label: 'List' }, { value: 'calendar', label: 'Calendar' }]}
-            value={view}
-            onChange={setView}
+            value={look}
+            onChange={setLook}
           />
-          {view === 'list' ? <List subs={subs} /> : <Calendar active={active} />}
+          {look === 'list' ? <List subs={subs} /> : <Calendar active={active} />}
         </>
       )}
     </Screen>
@@ -116,9 +110,9 @@ function List({ subs }: { subs: readonly Subscription[] }) {
   const { today } = useLedger();
   const now = parseISODate(today) ?? new Date();
 
-  // Each one's next payment, soonest first. A year ahead always finds one.
+  // Each one's next payment, soonest first. A yearly one just paid, or a long trial, can be over a year off.
   const next = new Map<string, Charge>();
-  for (const c of upcomingCharges(subs, today, `${Number(today.slice(0, 4)) + 1}${today.slice(4)}`)) {
+  for (const c of upcomingCharges(subs, today, `${Number(today.slice(0, 4)) + 2}${today.slice(4)}`)) {
     if (!next.has(c.sub.id)) next.set(c.sub.id, c);
   }
   const active = [...next.values()];
@@ -209,7 +203,9 @@ function Calendar({ active }: { active: readonly Subscription[] }) {
     setDay(null);
   };
 
-  const listed = day ? byDay.get(day) ?? [] : [...byDay.values()].flat();
+  // The one picked may have been cancelled or moved since.
+  const picked = day !== null && byDay.has(day) ? day : null;
+  const listed = picked ? byDay.get(picked)! : [...byDay.values()].flat();
   const total = listed.reduce((n, c) => n + convert(c.sub.amount, c.sub.currency), 0);
 
   return (
@@ -228,7 +224,7 @@ function Calendar({ active }: { active: readonly Subscription[] }) {
             const iso = toISODate(date);
             if (!isSameMonth(date, shown)) return <View key={iso} style={s.cell} />;
             const charges = byDay.get(iso) ?? [];
-            const on = iso === day;
+            const on = iso === picked;
             const number = (
               <Text
                 kind="small"
@@ -269,10 +265,10 @@ function Calendar({ active }: { active: readonly Subscription[] }) {
       </Card>
 
       {listed.length === 0 ? (
-        <Text tone="soft" center style={s.none}>No payments left in {format(shown, 'MMMM')}.</Text>
+        <Text tone="soft" center style={s.none}>{ahead === 0 ? 'No payments left in' : 'No payments in'} {format(shown, 'MMMM')}.</Text>
       ) : (
         <>
-          <SectionTitle title={day ? dayLabel(day, today) : `${money(total)} ${ahead === 0 ? 'still to go' : 'going out'}`} />
+          <SectionTitle title={picked ? dayLabel(picked, today) : `${money(total)} ${ahead === 0 ? 'still to go' : 'going out'}`} />
           <Card style={s.list}>
             {listed.map((c, i) => (
               <SubRow key={`${c.sub.id}${c.on}`} sub={c.sub} detail={dayLabel(c.on, today)} last={i === listed.length - 1} />

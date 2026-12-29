@@ -1,8 +1,9 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
-import { billDay, nextBill, type Bill, type BillStatus } from '@/src/cards';
+import { billDay, lastMade, nextBill, type Bill, type BillStatus } from '@/src/cards';
 import { ShareLine } from '@/src/charts';
+import { retreatRenewal } from '@/src/cycles';
 import { DayGrid, dayName } from '@/src/day-grid';
 import { EntryRow } from '@/src/entry-row';
 import { Panel } from '@/src/glow';
@@ -57,21 +58,29 @@ function CreditCard({ pocket: { method, now, bills } }: { pocket: Pocket }) {
 
   const owed = now ?? 0;
   const pay = nextBill(bills);
-  const made = [...bills].reverse().find((b) => b.closes !== null && b.closes <= today);
+  const made = lastMade(bills, today);
   const filling = bills.find((b) => b.status === 'unbilled');
   const bank = methods.find((m) => m.kind === 'bank');
 
-  /** What was bought since the last bill was made. */
+  /** What is on the bill that is filling up, or everything when bills have no day. */
   const onIt = useMemo(() => {
+    const until = filling?.closes ?? null;
+    const since = until && retreatRenewal(until, 'monthly', billDay(method));
     const posted = new Map(expenses.map((e) => [e.id, e.posted_on]));
-    const since = made?.closes ?? null;
-    return entries.filter((e) => e.method === method.label && (since === null || (posted.get(e.sourceId) ?? e.on) > since));
-  }, [entries, expenses, method.label, made?.closes]);
+    return entries.filter((e) => {
+      if (e.method !== method.label) return false;
+      const day = posted.get(e.sourceId) ?? e.on;
+      return until === null || since === null || (day > since && day <= until);
+    });
+  }, [entries, expenses, method, filling?.closes]);
 
-  const run = (work: Promise<unknown>, said: string): void => {
+  const run = (work: Promise<unknown>, said: string, after?: () => void): void => {
     setProblem(null);
     setAsking(null);
-    work.then(() => done(said), (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
+    work.then(() => {
+      done(said);
+      after?.();
+    }, (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not save that.'));
   };
   const change = (patch: MethodPatch): void => run(changeMethod(method.id, patch), 'Saved');
 
@@ -89,12 +98,16 @@ function CreditCard({ pocket: { method, now, bills } }: { pocket: Pocket }) {
     } }],
   });
 
+  /** On the last bill made, and the least the bank accepts for it. */
+  const { left: billed, min: least } = made ?? (billDay(method) === null ? { left: method.billed, min: method.min_due } : { left: 0, min: null });
+
   const amounts: Record<Exclude<Asking, 'made' | 'due'>, { title: string; value: number; save: (n: number) => void }> = {
     // The old split belonged to the old amount.
     owed: { title: 'How much do you owe in all?', value: Math.max(0, owed), save: (balance) => change({ balance, billed: null, min_due: null }) },
-    billed: { title: 'How much of it is on your last bill?', value: method.billed ?? 0, save: (billed) => change({ billed }) },
-    least: { title: 'What is the minimum due?', value: method.min_due ?? 0, save: (min_due) => change({ min_due }) },
-    limit: { title: 'What is the card limit?', value: method.credit_limit ?? 0, save: (credit_limit) => change({ credit_limit }) },
+    // Both belong to the bill made last as of today, so what is owed is said again with them.
+    billed: { title: 'How much of it is on your last bill?', value: billed ?? 0, save: (n) => change({ balance: owed, billed: n, min_due: least }) },
+    least: { title: 'What is the minimum due?', value: least ?? 0, save: (n) => change({ balance: owed, billed, min_due: n }) },
+    limit: { title: 'What is the card limit?', value: method.credit_limit ?? 0, save: (n) => change({ credit_limit: n || null }) },
     fee: {
       title: 'How much did the bank add?', value: 0,
       save: (amount) => run(saveExpense(null, {
@@ -154,7 +167,7 @@ function CreditCard({ pocket: { method, now, bills } }: { pocket: Pocket }) {
         </>
       )}
 
-      <SectionTitle title={filling?.closes ? `On the bill of ${shortDay(filling.closes)}` : 'Bought on it'} action="Add" onAction={() => router.push('/add')} />
+      <SectionTitle title={filling?.closes ? `On the bill of ${shortDay(filling.closes)}` : 'Bought on it'} action="Add" onAction={() => router.push({ pathname: '/add', params: { method: method.label } })} />
       <Card style={s.list}>
         {onIt.length === 0
           ? <Text tone="muted" style={s.none}>Nothing yet. What you pay for with {method.label} shows up here.</Text>
@@ -170,12 +183,12 @@ function CreditCard({ pocket: { method, now, bills } }: { pocket: Pocket }) {
       <SectionTitle title="About this card" />
       <Card style={s.list}>
         <PickRow icon="create-outline" label="What I owe in all" value={money(Math.max(0, owed))} onPress={() => setAsking('owed')} testID="card-owed" />
-        <PickRow icon="receipt-outline" label="Of that, on the last bill" value={method.billed === null ? 'Not set' : money(method.billed)} onPress={() => setAsking('billed')} testID="card-billed" />
-        <PickRow icon="remove-circle-outline" label="Minimum due" value={method.min_due === null ? 'Not set' : money(method.min_due)} onPress={() => setAsking('least')} testID="card-least" />
+        <PickRow icon="receipt-outline" label="Of that, on the last bill" value={billed === null ? 'Not set' : money(billed)} onPress={() => setAsking('billed')} testID="card-billed" />
+        <PickRow icon="remove-circle-outline" label="Minimum due" value={least === null ? 'Not set' : money(least)} onPress={() => setAsking('least')} testID="card-least" />
         <PickRow icon="calendar-outline" label="Bill is due" value={method.due_day ? `on the ${dayName(method.due_day)}` : 'Not set'} onPress={() => setAsking('due')} testID="card-due" />
         <PickRow icon="document-text-outline" label="Bill is made" value={billDayText(method)} onPress={() => setAsking('made')} testID="card-made" />
         <PickRow icon="speedometer-outline" label="Card limit" value={limit === null ? 'Not set' : money(limit)} onPress={() => setAsking('limit')} last={!bank} testID="card-limit" />
-        {bank && <PickRow icon="swap-horizontal-outline" label="It is a debit card" onPress={() => run(changeMethod(method.id, { bank_id: bank.id }), 'Now a debit card')} last testID="card-debit" />}
+        {bank && <PickRow icon="swap-horizontal-outline" label="It is a debit card" onPress={() => run(changeMethod(method.id, { bank_id: bank.id }), 'Now a debit card', close)} last testID="card-debit" />}
       </Card>
 
       <Sheet
@@ -197,6 +210,7 @@ function billDayText(method: Pocket['method']): string {
 }
 
 function BillRow({ bill, last }: { bill: Bill; last: boolean }) {
+  const s = useStyles();
   const { money, today } = useLedger();
   const { label, tone } = STATUS[bill.status];
   const open = bill.status === 'unbilled' || bill.status === 'later';
@@ -210,7 +224,7 @@ function BillRow({ bill, last }: { bill: Bill; last: boolean }) {
       title={bill.closes ? `${open ? 'Bill of' : 'Made'} ${shortDay(bill.closes)}` : 'What you owe'}
       detail={detail || undefined}
       right={(
-        <View style={{ alignItems: 'flex-end' }}>
+        <View style={s.end}>
           <Text kind="strong" tabular>{money(bill.status === 'paid' ? bill.total : bill.left)}</Text>
           <Text kind="small" tone={tone}>{label}</Text>
         </View>
@@ -226,4 +240,5 @@ const useStyles = themed(() => ({
   gap: { marginTop: 12 },
   list: { paddingVertical: 4 },
   none: { paddingVertical: 14 },
+  end: { alignItems: 'flex-end' },
 }));

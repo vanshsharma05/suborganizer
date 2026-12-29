@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { amountOn, chargeDates } from './spend-history';
+import { chargeDates, termsOn, type Terms } from './spend-history';
 
 const TODAY = '2026-08-04';
 
@@ -22,12 +22,7 @@ describe('chargeDates', () => {
     })).toEqual(['2026-08-04', '2026-07-04']);
   });
 
-  /**
-   * The window start is exclusive. A subscription added on the day it renews
-   * has not been charged through this app, and counting it would attribute a
-   * payment to a window that did not contain it.
-   */
-  it('excludes a charge on the day tracking started', () => {
+  it('leaves out the day it counts from', () => {
     expect(chargeDates({
       nextRenewalISO: '2026-09-01',
       cycle: 'monthly',
@@ -120,36 +115,51 @@ describe('chargeDates', () => {
   });
 });
 
-describe('amountOn', () => {
+describe('termsOn', () => {
+  const now: Terms = { amount: 799, currency: 'INR', method: 'HDFC card', running: true, cycle: 'monthly', renewal: '2026-08-10' };
   const changes = [
-    { changed_at: '2026-03-01T10:00:00Z', old_amount: 499, new_amount: 649 },
-    { changed_at: '2026-06-15T10:00:00Z', old_amount: 649, new_amount: 799 },
+    { changed_at: '2026-03-01T10:00:00Z', old_amount: 499, currency: 'INR' },
+    { changed_at: '2026-06-15T10:00:00Z', old_amount: 649, currency: 'INR' },
   ];
+  const on = (day: string, list: Parameters<typeof termsOn>[2] = changes) => termsOn(day, now, list).amount;
 
-  it('uses the current amount when nothing ever changed', () => {
-    expect(amountOn('2026-01-01', 649, [])).toBe(649);
+  it('uses the price of today when nothing ever changed', () => expect(on('2026-01-01', [])).toBe(799));
+
+  /** Today's price for last year's payments would overstate everything that has gone up. */
+  it('uses the old price before the first change', () => {
+    expect([on('2026-01-15'), on('2026-02-28')]).toEqual([499, 499]);
   });
-
-  /**
-   * Charging today's price for last year's renewals always overstates — every
-   * subscription that has ever risen would report more than was paid.
-   */
-  it('uses the old amount before the first change', () => {
-    expect(amountOn('2026-01-15', 799, changes)).toBe(499);
-    expect(amountOn('2026-02-28', 799, changes)).toBe(499);
+  it('uses the new price from the day of the change', () => {
+    expect([on('2026-03-01'), on('2026-04-10')]).toEqual([649, 649]);
   });
-
-  it('uses the new amount from the day of the change', () => {
-    expect(amountOn('2026-03-01', 799, changes)).toBe(649);
-    expect(amountOn('2026-04-10', 799, changes)).toBe(649);
+  it('uses the latest price after the last change', () => {
+    expect([on('2026-06-15'), on('2026-08-01')]).toEqual([799, 799]);
   });
-
-  it('uses the latest amount after the last change', () => {
-    expect(amountOn('2026-06-15', 799, changes)).toBe(799);
-    expect(amountOn('2026-08-01', 799, changes)).toBe(799);
-  });
-
   it('does not care what order the changes arrive in', () => {
-    expect(amountOn('2026-04-10', 799, [...changes].reverse())).toBe(649);
+    expect(on('2026-04-10', [...changes].reverse())).toBe(649);
+  });
+  it('is not fooled by a price typed wrong and put right on the same day', () => {
+    const typo = { changed_at: '2026-06-15T10:00:00Z', old_amount: 149, currency: 'INR' };
+    const fixed = { changed_at: '2026-06-15T10:01:00Z', old_amount: 1990, currency: 'INR' };
+    expect(on('2026-05-01', [fixed, typo])).toBe(149);
+  });
+  it('keeps the currency it was paid in', () => {
+    const moved = { changed_at: '2026-06-15T10:00:00Z', old_amount: 800, old_currency: 'INR', currency: 'USD' };
+    expect(termsOn('2026-05-01', { ...now, amount: 10, currency: 'USD' }, [moved])).toEqual({ ...now, amount: 800, currency: 'INR' });
+  });
+  it('goes back through what it was paid with, how often, and when it was stopped', () => {
+    const at = { currency: 'INR', old_amount: 799 };
+    const list = [
+      { ...at, changed_at: '2026-02-20T10:00:00Z', old_method: null, old_status: 'active' },
+      { ...at, changed_at: '2026-03-01T10:00:00Z', old_method: 'Cash', old_status: 'active' },
+      { ...at, changed_at: '2026-04-01T10:00:00Z', old_method: 'HDFC card', old_status: 'active' },
+      { ...at, changed_at: '2026-05-01T10:00:00Z', old_method: 'HDFC card', old_status: 'paused' },
+      { ...at, changed_at: '2026-06-01T10:00:00Z', old_amount: 9000, old_method: 'HDFC card', old_status: 'active', old_cycle: 'yearly', old_renewal: '2027-01-01' },
+    ];
+    expect(termsOn('2026-02-01', now, list).method).toBeNull();
+    expect(termsOn('2026-02-25', now, list)).toMatchObject({ method: 'Cash', running: true, cycle: 'yearly', amount: 799 });
+    expect(termsOn('2026-04-10', now, list)).toMatchObject({ method: 'HDFC card', running: false });
+    expect(termsOn('2026-05-10', now, list)).toMatchObject({ running: true, cycle: 'yearly', renewal: '2027-01-01', amount: 9000 });
+    expect(termsOn('2026-06-01', now, list)).toEqual(now);
   });
 });

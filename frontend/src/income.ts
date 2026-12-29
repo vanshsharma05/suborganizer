@@ -21,9 +21,9 @@ export function incomeDates(income: Income, from: string, until: string): string
   const open = (on: string): boolean => on <= until && (!end || on < end);
   if (repeats === 'once') return start >= from && open(start) ? [start] : [];
 
-  // Every step is anchored to the first day, so a salary on the 31st comes
-  // back to the 31st after February.
-  const anchor = anchorDayOf(start);
+  // Every step is anchored to its own day, so a salary on the 31st comes back
+  // to the 31st after February.
+  const anchor = income.anchor_day ?? anchorDayOf(start);
   const out: string[] = [];
   for (let on = currentRenewal(start, repeats, from, anchor); open(on); on = advanceRenewal(on, repeats, anchor)) {
     out.push(on);

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { Expense, PriceChange, Subscription } from './api';
 import {
   biggestMove, buildEntries, chargesOf, compareMonth, groupBy, lastDay, monthOf,
-  monthsEnding, monthTotals, savedByCancelling, shiftMonth, sum,
+  monthsEnding, monthTotals, savedByCancelling, shiftMonth, stillToPay, sum,
 } from './month';
+import { upcomingCharges } from './upcoming';
 
 const TODAY = '2026-12-20';
 const same = (amount: number): number => amount;
@@ -37,6 +38,14 @@ describe('months', () => {
   });
 });
 
+describe('a payment written down and worked out', () => {
+  it('goes with the charge it is closest to', () => {
+    const two = [sub({ id: 'a', next_renewal: '2027-01-05' }), sub({ id: 'b', next_renewal: '2027-01-08', anchor_day: 8 })];
+    const written = [spend({ id: '8', merchant: 'Netflix', amount: 199, spent_on: '2026-12-12' }), spend({ id: '5', merchant: 'Netflix', amount: 199, spent_on: '2026-12-05' })];
+    expect(build(written, two).filter((e) => e.on >= '2026-12-01')).toHaveLength(2);
+  });
+});
+
 describe('chargesOf', () => {
   const days = (s: Subscription) => chargesOf(s, [], TODAY).map((c) => c.on);
 
@@ -46,7 +55,14 @@ describe('chargesOf', () => {
   it('does not charge during a free trial', () => {
     expect(days(sub({ is_trial: true, trial_ends: '2027-01-05' }))).toEqual([]);
   });
+  it('keeps the money each price was in', () => {
+    const change: PriceChange = {
+      id: 'c', subscription_id: 'netflix', old_amount: 5, new_amount: 199, old_currency: 'USD', currency: 'INR', changed_at: '2026-11-20T09:00:00Z',
+    };
+    expect(chargesOf(sub(), [change], TODAY).map((c) => [c.amount, c.currency])).toEqual([[199, 'INR'], [5, 'USD'], [5, 'USD']]);
+  });
   it('starts charging the day the trial ends', () => {
+    expect(days(sub({ is_trial: true, trial_ends: TODAY, next_renewal: TODAY, anchor_day: 20 }))).toEqual([TODAY]);
     expect(days(sub({ is_trial: true, trial_ends: '2026-12-05' }))).toEqual(['2026-12-05']);
   });
   it('keeps what was paid before cancelling', () => {
@@ -62,6 +78,38 @@ describe('chargesOf', () => {
     };
     expect(chargesOf(sub(), [rise], TODAY).map((c) => c.amount)).toEqual([199, 149, 149]);
   });
+});
+
+describe('a subscription that was changed', () => {
+  const from = (over: Partial<PriceChange>): PriceChange => ({
+    id: 'c', subscription_id: 'netflix', old_amount: 199, new_amount: 199, currency: 'INR', old_method: 'SBI', old_status: 'active',
+    changed_at: '2026-11-20T09:00:00Z', ...over,
+  });
+  const paid = (s: Subscription, ...changes: PriceChange[]) => chargesOf(s, changes, TODAY).map((c) => `${c.on} ${c.amount} ${c.method}`);
+
+  it('leaves old payments on the card they were made with', () => {
+    expect(paid(sub({ payment_method: 'HDFC card' }), from({}))).toEqual(['2026-12-05 199 HDFC card', '2026-11-05 199 SBI', '2026-10-05 199 SBI']);
+  });
+  it('was not paid while it was stopped', () => {
+    const stopped = from({ changed_at: '2026-10-20T09:00:00Z' });
+    expect(paid(sub({ payment_method: 'SBI' }), stopped, from({ old_status: 'cancelled' }))).toEqual(['2026-12-05 199 SBI', '2026-10-05 199 SBI']);
+  });
+  it('keeps the monthly payments after going yearly', () => {
+    const yearly = sub({ amount: 1999, billing_cycle: 'yearly', next_renewal: '2027-11-28', anchor_day: 28, payment_method: 'SBI' });
+    expect(paid(yearly, from({ old_cycle: 'monthly', old_renewal: '2026-12-05' }))).toEqual(['2026-11-28 1999 SBI', '2026-11-05 199 SBI', '2026-10-05 199 SBI']);
+  });
+  it('takes a change made on the first day for a mistake put right', () => {
+    expect(paid(sub({ payment_method: 'SBI' }), from({ old_amount: 9999, old_method: 'Cash', changed_at: '2026-10-12T10:00:00Z' }))).toHaveLength(3);
+    expect(paid(sub({ payment_method: 'SBI' }), from({ old_amount: 9999, changed_at: '2026-10-12T10:00:00Z' }))[2]).toBe('2026-10-05 199 SBI');
+  });
+});
+
+describe('a bill paid a few days early', () => {
+  const soon = sub({ next_renewal: '2026-12-22', anchor_day: 22, created_at: '2026-12-10T09:00:00Z' });
+  const left = (on: string) => stillToPay(upcomingCharges([soon], TODAY, '2027-01-31'), build([spend({ merchant: 'Netflix', amount: 199, spent_on: on })], [soon]));
+
+  it('is not still to pay', () => expect(left('2026-12-19').map((c) => c.on)).toEqual(['2027-01-22']));
+  it('is, when that was for something else', () => expect(left('2026-12-12')).toHaveLength(2));
 });
 
 describe('buildEntries', () => {

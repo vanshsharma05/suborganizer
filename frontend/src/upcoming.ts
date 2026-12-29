@@ -48,9 +48,8 @@ export function upcomingCharges(
 /**
  * Charges inside the reminder window the person chose, not yet answered.
  *
- * Answering "Keep it" moves the stored date past this renewal, and "Later" sets
- * a snooze date, so either one takes the charge off this list. An instalment is
- * never asked about, because it cannot be cancelled.
+ * "Keep it" is quiet until the day after this renewal, and "Later" for a few
+ * days. An instalment is never asked about, because it cannot be cancelled.
  */
 export function needsAnswer(subs: readonly Subscription[], today: string): Charge[] {
   const now = parseISODate(today) ?? new Date();

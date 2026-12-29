@@ -6,13 +6,28 @@
  */
 
 import { currentRenewal, retreatRenewal } from './cycles';
+import { dayOf } from './dates';
 
-/** One logged amount change, as `listPriceChanges` returns it. */
-type AmountChange = {
-  /** ISO timestamp or date. Only the date part is read. */
+/** One logged change, as `listPriceChanges` returns it. Older ones have no `old_status`, and only know the price. */
+type Changed = {
   changed_at: string;
   old_amount: number;
-  new_amount: number;
+  old_currency?: string | null;
+  currency?: string;
+  old_method?: string | null;
+  old_status?: string | null;
+  old_cycle?: string | null;
+  old_renewal?: string | null;
+};
+
+/** What was true of a subscription on some day. */
+export type Terms = {
+  amount: number;
+  currency?: string;
+  method?: string | null;
+  running: boolean;
+  cycle: string;
+  renewal: string;
 };
 
 /**
@@ -28,15 +43,12 @@ const MAX_CHARGES = 2000;
  * takes the money on the day, and treating today as still pending would make
  * the total flicker down for one day in every cycle.
  *
- * `fromISO` is exclusive. A subscription added on the day it renews has not yet
- * been charged *through this app*, and counting that charge would attribute a
- * payment to a window that did not contain it.
+ * `fromISO` is exclusive: the day before the first one that counts.
  */
 export function chargeDates(opts: {
   nextRenewalISO: string;
   cycle: string;
   anchorDay?: number | null;
-  /** When tracking began — the subscription's created_at, as an ISO day. */
   fromISO: string;
   todayISO: string;
 }): string[] {
@@ -69,36 +81,23 @@ export function chargeDates(opts: {
 }
 
 /**
- * The amount that was in effect on `onISO`.
+ * What was true on a day.
  *
- * `price_changes` rows are written by a trigger and record both sides of each
- * change, which is what makes history recoverable: the amount before the
- * earliest change is that change's `old_amount`, and the current amount is only
- * correct for dates after the most recent one.
- *
- * Charging today's price for last year's renewals is the obvious mistake here,
- * and it always overstates — every subscription that has ever risen in price
- * would report more than was paid.
+ * Each change records what it replaced, so going back through the ones made
+ * after that day, newest first, ends at how things stood on it. Using today's
+ * price and card for last year's payments would rewrite everything that has
+ * ever gone up or moved.
  */
-export function amountOn(
-  onISO: string,
-  currentAmount: number,
-  changes: readonly AmountChange[],
-): number {
-  const sorted = [...changes]
-    .map((c) => ({ ...c, on: c.changed_at.slice(0, 10) }))
-    .sort((a, b) => (a.on < b.on ? -1 : a.on > b.on ? 1 : 0));
-
-  if (sorted.length === 0) return currentAmount;
-
-  // Before the first recorded change, the price was whatever that change moved
-  // away from.
-  if (onISO < sorted[0].on) return sorted[0].old_amount;
-
-  let amount = sorted[0].new_amount;
-  for (const change of sorted) {
-    if (change.on > onISO) break;
-    amount = change.new_amount;
-  }
-  return amount;
+export function termsOn(day: string, now: Terms, changes: readonly Changed[]): Terms {
+  return changes
+    .filter((c) => dayOf(c.changed_at) > day)
+    .sort((a, b) => Date.parse(b.changed_at) - Date.parse(a.changed_at))
+    .reduce((later, c) => ({
+      amount: c.old_amount,
+      currency: c.old_currency ?? c.currency,
+      method: c.old_status ? c.old_method : later.method,
+      running: c.old_status ? c.old_status === 'active' : later.running,
+      cycle: c.old_cycle ?? later.cycle,
+      renewal: c.old_renewal ?? later.renewal,
+    }), now);
 }

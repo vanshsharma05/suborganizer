@@ -370,7 +370,7 @@ function Send({ entries, month, versus, pdf: { make, busy, problem } }: {
         <PickRow
           icon="document-text-outline"
           label={`${monthName(month, today)} report`}
-          value={busy ? 'Making it' : 'PDF'}
+          value={busy === 'report' ? 'Making it' : 'PDF'}
           onPress={() => void make('report', `Spending ${period}`, () => monthReportHtml({ entries, period, person, money, versus }))}
           testID="reports-pdf"
         />
@@ -378,7 +378,7 @@ function Send({ entries, month, versus, pdf: { make, busy, problem } }: {
           <PickRow
             icon="briefcase-outline"
             label="Work claim"
-            value={money(sum(work))}
+            value={busy === 'claim' ? 'Making it' : money(sum(work))}
             onPress={() => void make('claim', `Work claim ${period}`, () => workClaimHtml({ entries: work, period, person, money }))}
             last
             testID="reports-claim"

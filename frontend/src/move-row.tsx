@@ -12,7 +12,7 @@ import { whenLabel } from './upcoming';
 
 /** "−₹649" or "+₹62,000". */
 const signed = (amount: number, money: (n: number) => string): string =>
-  `${amount < 0 ? '−' : '+'}${money(Math.abs(amount))}`;
+  `${amount < 0 ? '' : '+'}${money(amount)}`;
 
 export function MoveRow({ move, dated = true, counted = true, last }: {
   move: Move;

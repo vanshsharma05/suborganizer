@@ -23,6 +23,10 @@ const TABS = [
   { name: 'reports', label: 'Reports', icon: 'stats-chart' },
 ] as const;
 
+/**
+ * Tabs out of sight are not frozen. A frozen screen misses changes to shared
+ * data, so Home came back showing a total from before the last payment.
+ */
 export default function TabsLayout() {
   useReminders();
   return (
@@ -40,7 +44,7 @@ function useReminders(): void {
 
   useEffect(() => {
     if (!ready) return;
-    // Twenty or so calls to the phone, kept clear of anything still moving.
+    // Many calls to the phone, kept clear of anything still moving.
     const task = InteractionManager.runAfterInteractions(() => void rescheduleReminders({ subs, loans, pockets, currency }));
     return () => task.cancel();
   }, [subs, loans, pockets, currency, ready]);
@@ -49,7 +53,9 @@ function useReminders(): void {
     const url = tapped?.notification.request.content.data?.url;
     if (typeof url !== 'string') return;
     Notifications.clearLastNotificationResponse();
-    router.push(url as Href);
+    // Home is under whatever is open, so that closes instead of a second Home opening.
+    if (url === '/home' && router.canDismiss()) router.dismissTo('/home');
+    else router.push(url as Href);
   }, [tapped, router]);
 }
 
@@ -112,7 +118,7 @@ function Bar({ state, navigation }: BarProps) {
           testID="tab-add"
         >
           <LinearGradient colors={GRADIENTS.orange} style={s.addGlow} />
-          <Animated.View style={turn}><Ionicons name="add" size={32} color="#0F0E14" /></Animated.View>
+          <Animated.View style={turn}><Ionicons name="add" size={32} color={color.onOrange} /></Animated.View>
         </Press>
         {TABS.slice(2).map(tab)}
       </View>

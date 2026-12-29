@@ -31,17 +31,6 @@ if (!url || !anonKey) {
 const REQUEST_TIMEOUT_MS = 30_000;
 
 /**
- * Thrown when a request outlives REQUEST_TIMEOUT_MS. A distinct class so
- * describeError() can recognise it without matching on message text.
- */
-class RequestTimeout extends Error {
-  constructor(ms: number) {
-    super(`Request timed out after ${ms}ms`);
-    this.name = 'RequestTimeout';
-  }
-}
-
-/**
  * `fetch` with a ceiling, implemented as a race rather than with AbortController.
  *
  * The obvious implementation passes `signal` to fetch. React Native's fetch is a
@@ -72,7 +61,7 @@ function fetchWithTimeout(input: RequestInfo | URL, init?: RequestInit): Promise
 
   let timer: ReturnType<typeof setTimeout>;
   const expiry = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new RequestTimeout(REQUEST_TIMEOUT_MS)), REQUEST_TIMEOUT_MS);
+    timer = setTimeout(() => reject(new Error('Request timed out')), REQUEST_TIMEOUT_MS);
   });
 
   return Promise.race([fetch(input, init), expiry])
@@ -104,13 +93,17 @@ function messageOf(e: unknown): string {
   return '';
 }
 
+/** The database's own codes, such as `PGRST116` and `23514`. */
+const DATABASE = /^(?:PGRST\d+|[0-9A-Z]{5})$/;
+
+/** What our own functions raise, already written for people. */
+const OURS = 'P0001';
+
 /**
- * Turns a transport failure into something worth showing someone.
+ * Turns a failure into something worth showing someone.
  *
- * A timeout surfaces as `AbortError: Aborted` and React Native's own failure as
- * `Network request failed`. Neither tells the user anything, and "Aborted" in
- * particular reads like the app gave up for its own reasons rather than the
- * connection being the problem.
+ * What the database says about itself means nothing to the person reading it,
+ * so those get the caller's own words.
  *
  * Offline and server-error are deliberately different sentences. "Check your
  * connection" sends someone to look at their wifi; a Postgres constraint
@@ -125,6 +118,8 @@ export function describeError(e: unknown, fallback: string): string {
   if (/network request failed|failed to fetch|networkerror/i.test(message)) {
     return 'Could not reach the server. Check your internet connection and try again.';
   }
+  const code = e && typeof e === 'object' && 'code' in e ? String(e.code) : '';
+  if (DATABASE.test(code) && code !== OURS) return fallback;
   return message || fallback;
 }
 

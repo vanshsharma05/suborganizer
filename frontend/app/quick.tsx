@@ -9,8 +9,9 @@ import { categoryOf } from '@/src/categories';
 import { questionFor, wordsFor, type Question } from '@/src/checks';
 import { DateSheet } from '@/src/date-sheet';
 import { isRepeat, saveDraft } from '@/src/drafts';
+import { guessCategory } from '@/src/guess-category';
 import { AmountEntry } from '@/src/keypad';
-import { dayLabel, shortDay } from '@/src/labels';
+import { dayLabel, onDay, shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { openDebts } from '@/src/loans';
 import { Press } from '@/src/motion';
@@ -103,10 +104,21 @@ export default function Quick() {
     setFixes({ ...fixes, [editing.key]: { ...fixes[editing.key], ...patch } });
     setEditing(null);
   };
+  /** The category follows what is known, until the line is saved. */
+  const reguess = (name: string): Partial<Draft> => {
+    const category = guessCategory(name);
+    return category ? { category } : {};
+  };
   const drop = (keys: readonly string[]): void => {
+    const kept = readText(text, today, methods).filter((l) => !keys.includes(l.key));
+    const next = kept.map((l) => l.line).join('\n');
+    // The second of two lines that read the same is now the first.
+    const moved = new Map(readText(next, today, methods).map((l, i) => [kept[i].key, l.key]));
+    const carry = (key: string): string[] => (keys.includes(key) ? [] : [moved.get(key) ?? key]);
     setScans((had) => had.filter((x) => !keys.includes(x.key)));
-    setText((had) => readText(had, today, methods).filter((l) => !keys.includes(l.key)).map((l) => l.line).join('\n'));
-    setFixes((had) => Object.fromEntries(Object.entries(had).filter(([key]) => !keys.includes(key))));
+    setText(next);
+    setFixes((had) => Object.fromEntries(Object.entries(had).flatMap(([key, patch]) => carry(key).map((to) => [to, patch]))));
+    setAgreed((had) => had.flatMap(carry));
   };
 
   const pick = async (): Promise<void> => {
@@ -118,7 +130,7 @@ export default function Quick() {
       setReading(true);
       let unread = 0;
       for (const { uri } of chosen.assets) {
-        const draft = readScreenshot(await extractTextFromImage(uri), today, methods);
+        const draft = readScreenshot(await extractTextFromImage(uri).catch(() => []), today, methods);
         if (!draft) unread += 1;
         else {
           pictures.current += 1;
@@ -149,8 +161,8 @@ export default function Quick() {
     setProblem(null);
     const saved: string[] = [];
     try {
+      const debts = [...openDebts(loans, 'lent', today, convert), ...openDebts(loans, 'borrowed', today, convert)];
       for (const { key, draft } of ready) {
-        const debts = [...openDebts(loans, 'lent', today, convert), ...openDebts(loans, 'borrowed', today, convert)];
         await saveDraft(draft, debts, ledger);
         saved.push(key);
       }
@@ -163,6 +175,16 @@ export default function Quick() {
     setBusy(false);
   };
 
+  /** An old picture never changes a balance that was set after it. */
+  const olderThanWallet = ({ method, on, amount, kind }: Draft): string | null => {
+    const pocket = pockets.find((p) => p.method.label === method);
+    const place = pocket?.bank ?? pocket?.method;
+    const since = place && setOn(place);
+    if (!since || on >= since || amount === null) return null;
+    const stays = `From before you set ${place.label} on ${shortDay(since)}, so that amount stays as it is.`;
+    return kind === 'spent' || kind === 'got' ? `${stays} ${money(amount)} only joins your reports.` : stays;
+  };
+
   return (
     <Screen
       header={<Header title="Type it" close="close" />}
@@ -171,7 +193,7 @@ export default function Quick() {
           label={ready.length === items.length ? (items.length === 1 ? 'Save' : `Save all ${items.length}`) : ready.length === 0 ? 'Answer the question first' : `Save ${ready.length} of ${items.length}`}
           onPress={() => void save()}
           busy={busy}
-          disabled={ready.length === 0}
+          disabled={ready.length === 0 || reading}
           testID="quick-save"
         />
       )}
@@ -187,6 +209,7 @@ export default function Quick() {
           selectionColor={color.accent}
           maxFontSizeMultiplier={MAX_FONT_SCALE}
           multiline
+          editable={!busy}
           autoFocus={!scan}
           autoCapitalize="sentences"
           maxLength={2000}
@@ -194,7 +217,7 @@ export default function Quick() {
           style={s.input}
           testID="quick-text"
         />
-        {isSupported && <Button label={reading ? 'Reading' : 'Read a payment screenshot'} icon="image" look="soft" onPress={() => void pick()} busy={reading} testID="quick-scan" />}
+        {isSupported && <Button label={reading ? 'Reading' : 'Read a screenshot'} icon="image" look="soft" onPress={() => void pick()} busy={reading} disabled={busy} testID="quick-scan" />}
       </View>
       {problem && <View style={s.gap}><Notice text={problem} tone="warn" /></View>}
 
@@ -224,17 +247,17 @@ export default function Quick() {
       <Sheet open={editing !== null && editing.part !== 'on' && current !== undefined} onClose={() => setEditing(null)} title={editing ? titleFor(editing.part, current?.kind) : undefined}>
         {current && editing?.part === 'kind' && (
           <View style={s.chips}>
-            {KINDS.map((k) => <Chip key={k.id} label={k.label} selected={k.id === current.kind} onPress={() => fix({ kind: k.id, unsure: false })} testID={`make-${k.id}`} />)}
+            {KINDS.map((k) => <Chip key={k.id} label={k.label} selected={k.id === current.kind} onPress={() => fix({ kind: k.id, unsure: false, ...reguess(current.name) })} testID={`make-${k.id}`} />)}
           </View>
         )}
         {current && editing?.part === 'amount' && (
           <AmountEntry value={current.amount ?? 0} currency={ledger.currency} saveLabel="Done" onSave={(amount) => fix({ amount, scanned: false })} />
         )}
-        {current && editing?.part === 'name' && <NameEntry value={current.name} onSave={(name) => fix({ name })} />}
+        {current && editing?.part === 'name' && <NameEntry value={current.name} onSave={(name) => fix({ name, ...reguess(name) })} />}
         {current && editing?.part === 'method' && (
           current.kind === 'moved'
             ? <Places value={current.method} onPick={(method) => fix({ method, unsure: false })} />
-            : <MethodPicker value={current.method} onChange={(method) => fix({ method })} any={current.kind === 'got'} />
+            : <MethodPicker value={current.method} onChange={(method) => fix({ method })} onLeave={() => setEditing(null)} any={current.kind === 'got'} />
         )}
         {current && editing?.part === 'to' && <Places value={current.to} cards onPick={(to) => fix({ to, unsure: false })} />}
       </Sheet>
@@ -247,15 +270,6 @@ export default function Quick() {
       />
     </Screen>
   );
-
-  /** An old picture never changes a balance that was set after it. */
-  function olderThanWallet(draft: Draft): string | null {
-    const pocket = pockets.find((p) => p.method.label === draft.method);
-    const place = pocket?.bank ?? pocket?.method;
-    const since = place && setOn(place);
-    if (!since || draft.on >= since || draft.amount === null) return null;
-    return `From before you set ${place.label} on ${shortDay(since)}, so that amount stays as it is. ${money(draft.amount)} only joins your reports.`;
-  }
 }
 
 function titleFor(part: Part, kind?: DraftKind): string {
@@ -304,7 +318,7 @@ function Line({ item: { draft, question }, note, onEdit, onFix, onAgree, onDrop 
           {moved && part('to', to ? `to ${to}` : 'To where?', to === null)}
           {part('on', dayLabel(on, today))}
         </View>
-        {draft.due && <Text kind="small" tone="muted">Due back {dayLabel(draft.due, today)}</Text>}
+        {draft.due && <Text kind="small" tone="muted">Due back {onDay(draft.due, today)}</Text>}
         {note && <Text kind="small" tone="muted">{note}</Text>}
         {question && <Ask question={question} draft={draft} onEdit={onEdit} onFix={onFix} onAgree={onAgree} onDrop={onDrop} />}
       </Card>
@@ -329,7 +343,7 @@ function Ask({ question, draft, onEdit, onFix, onAgree, onDrop }: {
   const { title, answers } = ((): { title: string; answers: [string, () => void][] } => {
     if (!question.stops) {
       const { title: said, yes } = wordsFor(question.ask, draft, money);
-      return { title: said, answers: [[yes, onAgree], ['Change it', () => onEdit('amount')]] };
+      return { title: said, answers: [[yes, onAgree], ['Change it', () => onEdit(question.ask === 'future' ? 'on' : 'amount')]] };
     }
     switch (question.ask) {
       case 'amount':

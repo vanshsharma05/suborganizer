@@ -1,33 +1,34 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useMemo, useState } from 'react';
-import { BackHandler, Keyboard, KeyboardAvoidingView, ScrollView, useWindowDimensions, View } from 'react-native';
+import { Keyboard, KeyboardAvoidingView, ScrollView, useWindowDimensions, View } from 'react-native';
 import Animated, {
   FadeIn, FadeInDown, SlideInLeft, SlideInRight, useAnimatedStyle, useSharedValue, withSpring, ZoomIn,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { Income, IncomeInput, Subscription } from '@/src/api';
 import { useAuth } from '@/src/auth-context';
 import { nextOn } from '@/src/cards';
+import { dayOf, shiftISODate } from '@/src/dates';
 import { DayGrid } from '@/src/day-grid';
 import { feel } from '@/src/feel';
 import { markWelcomed } from '@/src/first-run';
 import { Burst, Dawn } from '@/src/glow';
-import { incomeDates } from '@/src/income';
+import { isRunning } from '@/src/instalments';
 import { AmountEntry, amountText, Keypad, toTyped } from '@/src/keypad';
 import { shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { openDebts, owedOn } from '@/src/loans';
 import { firstDay, monthOf } from '@/src/month';
 import { BigAmount, Press } from '@/src/motion';
-import { getNotifPermission, requestNotifPermission } from '@/src/notifications';
+import { getNotifPermission, requestNotifPermission, rescheduleReminders } from '@/src/notifications';
 import { COMMON_BANKS, COMMON_CARDS, type MethodKind } from '@/src/payment-methods';
 import { usePopup } from '@/src/popup';
 import { Purse } from '@/src/purse';
 import { SERVICES } from '@/src/services';
 import { Text } from '@/src/text';
 import { GUTTER, motion, radius, themed, useTheme } from '@/src/theme';
-import { Avatar, BrandIcon, Button, Card, Chip, Field, IconButton, Notice, Segmented, Sheet } from '@/src/ui';
+import { Avatar, BrandIcon, Button, Card, Chip, Field, IconButton, Notice, Segmented, Sheet, usePhoneBack } from '@/src/ui';
 import { useAhead } from '@/src/use-ahead';
 import { isCredit } from '@/src/wallet';
 
@@ -66,6 +67,8 @@ export default function Welcome() {
   const { from } = useLocalSearchParams<{ from?: (typeof STEPS)[number] }>();
   const [step, setStep] = useState<Step>(from ?? 'hello');
   const [back, setBack] = useState(false);
+  /** How far down the question starts, which the keyboard has to allow for. */
+  const [above, setAbove] = useState(0);
   const { done } = usePopup();
 
   const at = STEPS.indexOf(step as (typeof STEPS)[number]);
@@ -83,19 +86,15 @@ export default function Welcome() {
   const backward = (): void => (step === 'done' ? go('people', true) : at > 0 ? go(STEPS[at - 1], true) : from ? leave() : go('hello', true));
 
   // The phone's own back button goes to the question before.
-  useEffect(() => {
-    if (step === 'hello') return;
-    const listener = BackHandler.addEventListener('hardwareBackPress', () => {
-      backward();
-      return true;
-    });
-    return () => listener.remove();
+  usePhoneBack(() => {
+    if (step === 'hello') return false;
+    backward();
+    return true;
   });
 
   if (step === 'hello') {
     return (
       <View style={s.page}>
-        <StatusBar style="auto" />
         <Dawn sparks={18} />
         <View style={[s.hello, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20 }]}>
           <Animated.View entering={FadeInDown.delay(120).springify().damping(18).stiffness(140)} style={s.middle}>
@@ -113,17 +112,22 @@ export default function Welcome() {
       </View>
     );
   }
-  if (step === 'done') return <Done onLeave={() => {
-    done('Your wallet is ready', 'paid');
-    leave();
-  }} />;
+  if (step === 'done') {
+    return (
+      <Done
+        onLeave={() => {
+          done('Your wallet is ready', 'paid');
+          leave();
+        }}
+      />
+    );
+  }
 
   // Below this the keys and the wallet do not both fit.
   const short = height - insets.top - insets.bottom < 660;
   return (
     <View style={s.page}>
-      <StatusBar style="auto" />
-      <View style={[s.panel, { paddingTop: insets.top + 6 }]}>
+      <View style={[s.panel, { paddingTop: insets.top + 6 }]} onLayout={(e) => setAbove(e.nativeEvent.layout.height)}>
         <Dawn style={s.dawn} />
         <View style={s.top}>
           <IconButton icon="chevron-back" label="Question before" onPress={backward} testID="welcome-back" />
@@ -135,7 +139,7 @@ export default function Welcome() {
         {!short && <Purse width={width - GUTTER * 2} />}
       </View>
       <Animated.View key={step} entering={(back ? SlideInLeft : SlideInRight).springify().damping(26).stiffness(240)} style={s.fill}>
-        {step === 'cash' ? <Cash onNext={forward} /> : <Question step={step} onNext={forward} />}
+        {step === 'cash' ? <Cash onNext={forward} /> : <Question step={step} above={above} onNext={forward} />}
       </Animated.View>
     </View>
   );
@@ -151,11 +155,12 @@ function Dash({ full }: { full: boolean }) {
   return <View style={s.dash}><Animated.View style={[s.dashFull, grow]} /></View>;
 }
 
-/** What went wrong, and a flag while something is being saved. */
+/** What went wrong, and a flag while something is being saved. One thing at a time. */
 function useSaving() {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const save = async (work: () => Promise<unknown>, then: () => void): Promise<void> => {
+    if (busy) return;
     setBusy(true);
     setProblem(null);
     try {
@@ -183,7 +188,7 @@ function Cash({ onNext }: { onNext: () => void }) {
   const amount = Number(typed);
 
   const next = (): void => {
-    if (typed === '' || amount === pocket?.now) return onNext();
+    if (typed === toTyped(pocket?.now ?? 0)) return onNext();
     void save(async () => {
       const cash = pocket?.method ?? await addMethod('Cash', 'cash');
       await changeMethod(cash.id, { balance: amount });
@@ -200,7 +205,7 @@ function Cash({ onNext }: { onNext: () => void }) {
         </Text>
       </ScrollView>
       <View style={[s.foot, { paddingBottom: insets.bottom + 12 }]}>
-        <Keypad value={typed} onChange={setTyped} />
+        <Keypad onType={setTyped} />
         <Button label="Next" onPress={next} busy={busy} testID="welcome-next" />
       </View>
     </>
@@ -219,11 +224,13 @@ function Heading({ step }: { step: (typeof STEPS)[number] }) {
 
 // -------------------------------------------------------- everything else --
 
-function Question({ step, onNext }: { step: Exclude<(typeof STEPS)[number], 'cash'>; onNext: () => void }) {
+function Question({ step, above, onNext }: { step: Exclude<(typeof STEPS)[number], 'cash'>; above: number; onNext: () => void }) {
   const s = useStyles();
   const insets = useSafeAreaInsets();
   const ledger = useLedger();
-  const { currency, money, today, methods, pockets, addMethod, changeMethod, saveIncome, saveSub, removeMethod } = ledger;
+  const {
+    currency, money, today, methods, pockets, addMethod, changeMethod, saveIncome, changeIncomeFrom, saveSub, removeMethod,
+  } = ledger;
   const [asking, setAsking] = useState<Asking | null>(null);
   const [other, setOther] = useState('');
   const { busy, problem, save } = useSaving();
@@ -234,6 +241,11 @@ function Question({ step, onNext }: { step: Exclude<(typeof STEPS)[number], 'cas
     setAsking(null);
     setOther('');
   };
+  /** Another one may have been opened while this was being saved. */
+  const saved = (name: string) => (): void => {
+    setAsking((now) => (now?.name === name ? null : now));
+    setOther((now) => (now.trim() === name ? '' : now));
+  };
 
   /** Adds the place if it is new, then says what is in it. */
   const place = async (name: string, kind: MethodKind, patch: { balance: number; due_day?: number }): Promise<void> => {
@@ -243,30 +255,36 @@ function Question({ step, onNext }: { step: Exclude<(typeof STEPS)[number], 'cas
 
   const onAmount = (amount: number): void => {
     if (!asking) return;
-    if (asking.step === 'banks') return void save(() => place(asking.name, 'bank', { balance: amount }), finish);
+    if (asking.step === 'banks') return void save(() => place(asking.name, 'bank', { balance: amount }), saved(asking.name));
     // Nothing owed today still needs no date.
-    if (asking.step === 'cards' && amount === 0) return void save(() => place(asking.name, 'card', { balance: 0 }), finish);
+    if (asking.step === 'cards' && amount === 0) return void save(() => place(asking.name, 'card', { balance: 0 }), saved(asking.name));
     setAsking({ ...asking, amount });
   };
 
   const onDay = (day: number): void => {
     if (!asking || asking.amount === null) return;
     const { name, amount } = asking;
-    if (asking.step === 'cards') return void save(() => place(name, 'card', { balance: amount, due_day: day }), finish);
+    if (asking.step === 'cards') return void save(() => place(name, 'card', { balance: amount, due_day: day }), saved(name));
     if (asking.step === 'income') {
-      const before = ledger.incomes.find((i) => i.name === name);
-      return void save(() => saveIncome(before?.id ?? null, {
-        name, amount, currency, starts_on: nextOn(day, firstDay(monthOf(today))), repeats: 'monthly', ended_on: null,
-        sure: true, excluded: false, payment_method: bank,
-      }), finish);
+      const before = ledger.incomes.find((i) => i.name === name && isMonthly(i));
+      const input: IncomeInput = {
+        name, amount, currency, starts_on: nextOn(day, firstDay(monthOf(today))), anchor_day: day, repeats: 'monthly', ended_on: null,
+        sure: before?.sure ?? true, excluded: before?.excluded ?? false, payment_method: before?.payment_method ?? bank,
+      };
+      // One from an earlier day has a past, which a new amount must not rewrite.
+      return void save(() => (before && dayOf(before.created_at) !== today
+        ? changeIncomeFrom(before.id, nextOn(day, shiftISODate(today, 1)), input)
+        : saveIncome(before?.id ?? null, input)), saved(name));
     }
     const service = SERVICES.find((x) => x.name === name);
-    const before = ledger.subs.find((x) => x.name === name);
-    void save(() => saveSub(before?.id ?? null, {
-      name, amount, currency, billing_cycle: 'monthly', category: service?.category ?? 'Bills', next_renewal: nextOn(day, today),
-      anchor_day: day, last_on: null, domain: service?.domain ?? null, brand_color: null, notes: null, status: 'active',
-      reminder_days_before: 3, snoozed_until: null, is_trial: false, trial_ends: null, payment_method: bank, for_work: false,
-    }), finish);
+    const before = ledger.subs.find((x) => x.name === name && isMonthlyBill(x, today));
+    const { id = null, created_at: _, ended_on: __, ...kept } = before ?? {};
+    void save(() => saveSub(id, {
+      last_on: null, domain: service?.domain ?? null, brand_color: null, notes: null, reminder_days_before: 3, snoozed_until: null,
+      is_trial: false, trial_ends: null, payment_method: bank, for_work: false, category: service?.category ?? 'Bills',
+      ...kept,
+      name, amount, currency, billing_cycle: 'monthly', status: 'active', next_renewal: nextOn(day, today), anchor_day: day,
+    }), saved(name));
   };
 
   const ask = (name: string): void => {
@@ -274,7 +292,7 @@ function Question({ step, onNext }: { step: Exclude<(typeof STEPS)[number], 'cas
   };
   /** A real answer replaces the plain card nobody picked. */
   const next = (): void => {
-    const spare = step === 'cards' && pockets.find((p) => p.method.label === 'Card' && p.now === null);
+    const spare = step === 'cards' && answered.length > 0 && pockets.find((p) => p.method.label === 'Card' && p.now === null);
     if (!spare) return onNext();
     void save(() => removeMethod(spare.method.id), onNext);
   };
@@ -282,7 +300,7 @@ function Question({ step, onNext }: { step: Exclude<(typeof STEPS)[number], 'cas
   const amountTitle = asking && {
     banks: `How much is in ${asking.name}?`,
     cards: `How much do you owe on ${asking.name}?`,
-    income: `How much is it? ${asking.name}`,
+    income: `${asking.name}: how much is it?`,
     bills: `What does ${asking.name} cost a month?`,
   }[asking.step];
   const dayTitle = asking && {
@@ -295,7 +313,7 @@ function Question({ step, onNext }: { step: Exclude<(typeof STEPS)[number], 'cas
   const extra = answered.filter((a) => !names.includes(a.name));
 
   return (
-    <KeyboardAvoidingView behavior="padding" style={s.fill}>
+    <KeyboardAvoidingView behavior="padding" keyboardVerticalOffset={above} style={s.fill}>
       <ScrollView contentContainerStyle={s.body} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
         <Heading step={step} />
         {problem && <Notice text={problem} />}
@@ -353,10 +371,11 @@ function Question({ step, onNext }: { step: Exclude<(typeof STEPS)[number], 'cas
             currency={currency}
             saveLabel={asking.step === 'banks' ? 'Save' : 'Next'}
             zero={asking.step === 'banks' || asking.step === 'cards'}
+            busy={busy}
             onSave={onAmount}
           />
         ) : (
-          <Animated.View entering={FadeIn.duration(200)} style={s.day}>
+          <Animated.View entering={FadeIn.duration(200)} style={[s.day, busy && s.saving]} pointerEvents={busy ? 'none' : 'auto'}>
             <Text tone="soft" center>{money(asking.amount)}, every month on the</Text>
             <DayGrid value={answered.find((a) => a.name === asking.name)?.day ?? null} onPick={onDay} />
           </Animated.View>
@@ -367,11 +386,15 @@ function Question({ step, onNext }: { step: Exclude<(typeof STEPS)[number], 'cas
   );
 }
 
+/** The questions here are about a usual month, so anything else is left alone. */
+const isMonthly = (income: Income): boolean => income.repeats === 'monthly' && !income.ended_on;
+const isMonthlyBill = (sub: Subscription, today: string): boolean => sub.billing_cycle === 'monthly' && isRunning(sub, today);
+
 type Answer = { name: string; value: number; amount: string; day: number | null };
 
 /** What was already said for a question, read from what was saved. */
 function useAnswers(step: (typeof STEPS)[number]): Answer[] {
-  const { pockets, incomes, subs, loans, money } = useLedger();
+  const { pockets, incomes, subs, loans, today, money, convert } = useLedger();
   return useMemo(() => {
     const answer = (name: string, value: number, day: number | null): Answer => ({ name, value, amount: money(value), day });
     switch (step) {
@@ -382,13 +405,13 @@ function useAnswers(step: (typeof STEPS)[number]): Answer[] {
       case 'cards':
         return pockets.flatMap((p) => (isCredit(p.method) && p.now !== null ? [answer(p.method.label, p.now, p.method.due_day)] : []));
       case 'income':
-        return incomes.map((i) => answer(i.name, i.amount, Number(i.starts_on.slice(8))));
+        return incomes.filter(isMonthly).map((i) => answer(i.name, convert(i.amount, i.currency), i.anchor_day ?? Number(i.starts_on.slice(8))));
       case 'bills':
-        return subs.map((x) => answer(x.name, x.amount, x.anchor_day ?? null));
+        return subs.filter((x) => isMonthlyBill(x, today)).map((x) => answer(x.name, convert(x.amount, x.currency), x.anchor_day ?? Number(x.next_renewal.slice(8))));
       case 'people':
-        return loans.map((l) => answer(l.person, owedOn(l), null));
+        return loans.map((l) => answer(l.person, convert(owedOn(l), l.currency), null));
     }
-  }, [step, pockets, incomes, subs, loans, money]);
+  }, [step, pockets, incomes, subs, loans, today, money, convert]);
 }
 
 function Plan({ name, amount, onPress }: { name: string; amount?: string; onPress: () => void }) {
@@ -405,8 +428,8 @@ function Plan({ name, amount, onPress }: { name: string; amount?: string; onPres
           </Animated.View>
         )}
       </View>
-      <Text kind="small" center numberOfLines={1} maxFontSizeMultiplier={1.1}>{name}</Text>
-      <Text kind="small" tone={amount ? 'accent' : 'muted'} center numberOfLines={1} maxFontSizeMultiplier={1.1}>{amount ?? 'Add'}</Text>
+      <Text kind="small" center fit maxFontSizeMultiplier={1.1}>{name}</Text>
+      <Text kind="small" tone={amount ? 'accent' : 'muted'} center fit maxFontSizeMultiplier={1.1}>{amount ?? 'Add'}</Text>
     </Press>
   );
 }
@@ -419,7 +442,7 @@ function People() {
   const [direction, setDirection] = useState<'lent' | 'borrowed'>('lent');
   const [name, setName] = useState('');
   const [asking, setAsking] = useState(false);
-  const { problem, save } = useSaving();
+  const { busy, problem, save } = useSaving();
   const debts = openDebts(loans, direction, today, convert);
 
   const add = (amount: number): void => void save(() => saveLoan(null, {
@@ -454,20 +477,20 @@ function People() {
         testID="people-name"
       />
       {name.trim() !== '' && <Button label="How much?" look="soft" icon="add" onPress={ask} testID="people-ask" />}
-      {problem && <Notice text={problem} />}
       {debts.length > 0 && (
         <Card style={s.list}>
           {debts.map((d) => (
             <Animated.View key={d.key} entering={FadeInDown.duration(240)} style={s.person}>
               <Avatar name={d.name} />
-              <Text kind="strong" style={s.fill} numberOfLines={1}>{d.name}</Text>
+              <Text kind="strong" style={s.fill} numberOfLines={2}>{d.name}</Text>
               <Text kind="strong" tabular>{money(d.amount)}</Text>
             </Animated.View>
           ))}
         </Card>
       )}
       <Sheet open={asking} onClose={() => setAsking(false)} title={direction === 'lent' ? `How much does ${name.trim()} owe you?` : `How much do you owe ${name.trim()}?`}>
-        {asking && <AmountEntry value={0} currency={currency} saveLabel="Save" onSave={add} />}
+        {asking && <AmountEntry value={0} currency={currency} saveLabel="Save" busy={busy} onSave={add} />}
+        {problem && <Notice text={problem} />}
       </Sheet>
     </>
   );
@@ -480,7 +503,7 @@ function Done({ onLeave }: { onLeave: () => void }) {
   const s = useStyles();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const { currency, money, about, incomes, today } = useLedger();
+  const { currency, money, about, subs, loans, pockets } = useLedger();
   const { ahead, known } = useAhead();
   const [canRemind, setCanRemind] = useState(false);
 
@@ -489,23 +512,27 @@ function Done({ onLeave }: { onLeave: () => void }) {
     void getNotifPermission().then((p) => setCanRemind(p === 'askable'));
   }, []);
 
-  const payday = incomes.flatMap((i) => incomeDates(i, today, ahead.payday ?? today)).sort()[0];
+  const short = Math.ceil(-ahead.free);
+  const remind = async (): Promise<void> => {
+    const answer = await requestNotifPermission();
+    setCanRemind(answer === 'askable');
+    if (answer === 'granted') await rescheduleReminders({ subs, loans, pockets, currency });
+  };
   const line = !known ? 'Add what is in your bank or pocket any time, and this shows what is free to spend.'
-    : ahead.free < 0 ? `Your bills come to ${money(-ahead.free)} more than you have by ${shortDay(ahead.tightest.on)}. We will keep an eye on it with you.`
-    : ahead.payday ? `That is ${about(ahead.perDay)} a day until ${shortDay(payday ?? ahead.payday)}, with every bill before then already kept aside.`
+    : short > 0 ? `Your bills come to ${money(short)} more than you have by ${shortDay(ahead.tightest.on)}. We will keep an eye on it with you.`
+    : ahead.payday ? `That is ${about(ahead.perDay)} a day until ${shortDay(ahead.payday)}, with every bill before then already kept aside.`
     : 'Every bill of the next month is already kept aside.';
 
   return (
     <View style={s.page}>
-      <StatusBar style="auto" />
       <Dawn sparks={18} />
       <View style={[s.hello, { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 20 }]}>
         <View style={s.middle}>
           <View>
             <Burst reach={170} delay={420} />
             <Animated.View entering={ZoomIn.springify().damping(17).stiffness(150)}>
-              <Text kind="heading" tone="onPanel" center>{!known ? 'You are all set' : ahead.free < 0 ? 'You are short by' : 'You can spend'}</Text>
-              {known && <BigAmount value={Math.floor(Math.abs(ahead.free))} currency={currency} width={width - GUTTER * 2} center style={s.result} />}
+              <Text kind="heading" tone="onPanel" center>{!known ? 'You are all set' : short > 0 ? 'You are short by' : 'You can spend'}</Text>
+              {known && <BigAmount value={short > 0 ? short : Math.floor(ahead.free)} currency={currency} width={width - GUTTER * 2} center style={s.result} />}
             </Animated.View>
           </View>
           <Animated.View entering={FadeInDown.delay(620).duration(360)}>
@@ -518,7 +545,7 @@ function Done({ onLeave }: { onLeave: () => void }) {
               label="Remind me before each bill"
               icon="notifications"
               look="plain"
-              onPress={() => void requestNotifPermission().then((p) => setCanRemind(p === 'askable'))}
+              onPress={() => void remind()}
               testID="welcome-remind"
             />
           )}
@@ -558,6 +585,7 @@ const useStyles = themed((t) => ({
   },
   other: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   day: { gap: 14 },
+  saving: { opacity: 0.45 },
   list: { paddingVertical: 4 },
   person: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 64 },
 }));

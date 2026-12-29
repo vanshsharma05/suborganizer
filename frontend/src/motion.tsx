@@ -38,15 +38,16 @@ let last = { at: 0, x: 0, y: 0, by: {} };
  * Answers a double tap once. The second half of one often lands on something
  * else: the screen or sheet the first half opened.
  */
-function useTap(onPress?: () => void, quick = false): (e: GestureResponderEvent) => void {
+export function useTap(onPress?: (e: GestureResponderEvent) => void, quick = false): (e: GestureResponderEvent) => void {
   const me = useRef({}).current;
-  return ({ timeStamp, nativeEvent: { pageX: x, pageY: y, timestamp } }) => {
+  return (e) => {
+    const { timeStamp, nativeEvent: { pageX: x, pageY: y, timestamp } } = e;
     // When the finger touched. A slow phone may only get to the tap later.
     const at = timestamp || timeStamp;
     const again = last.by === me ? !quick : Math.hypot(x - last.x, y - last.y) < ONE_FINGER;
     if (again && Math.abs(at - last.at) < ONE_TAP) return;
     last = { at, x, y, by: me };
-    onPress?.();
+    onPress?.(e);
   };
 }
 
@@ -124,7 +125,7 @@ export function Press({
   );
 }
 
-/** Commas where the currency puts them: 12,34,567 in rupees, 1,234,567 in dollars. */
+/** Commas where the currency puts them: 12,34,567 in rupees, 1,234,567 in dollars. Leaves the sign out. */
 export function groupDigits(value: number, indian: boolean): string {
   'worklet';
   const digits = String(Math.abs(Math.round(value)));
@@ -135,16 +136,15 @@ export function groupDigits(value: number, indian: boolean): string {
     out = `${head.slice(-step)},${out}`;
     head = head.slice(0, -step);
   }
-  return value < 0 && out !== '0' ? `-${out}` : out;
+  return out;
 }
 
-/** The same, with paise. Only for an amount that has some. */
-function amountDigits(value: number, indian: boolean, exact: boolean): string {
+/** The whole amount, as `fmtMoney` writes it: −₹1,250.50. Paise only when it has some. */
+function amountOf(value: number, symbol: string, indian: boolean, exact: boolean): string {
   'worklet';
-  if (!exact) return groupDigits(value, indian);
-  const paise = Math.round(Math.abs(value) * 100);
-  const whole = groupDigits(Math.floor(paise / 100), indian);
-  return `${value < 0 ? '-' : ''}${whole}.${String(paise % 100).padStart(2, '0')}`;
+  const paise = Math.round(Math.abs(value) * (exact ? 100 : 1)) * (exact ? 1 : 100);
+  const sign = value < 0 && paise > 0 ? '−' : '';
+  return `${sign}${symbol}${groupDigits(Math.floor(paise / 100), indian)}${exact ? `.${String(paise % 100).padStart(2, '0')}` : ''}`;
 }
 
 const hasPaise = (value: number): boolean => Math.round(value * 100) % 100 !== 0;
@@ -169,7 +169,7 @@ export function BigAmount({ value, currency, width, most = 82, center, style }: 
   const { color } = useTheme();
   const symbol = symbolFor(currency);
   const indian = currency === 'INR';
-  const size = fitAmount(`${symbol}${amountDigits(value, indian, hasPaise(value))}`, width, most);
+  const size = fitAmount(amountOf(value, symbol, indian, hasPaise(value)), width, most);
   return (
     <CountUp
       value={value}
@@ -208,12 +208,12 @@ export function CountUp({
   }, [value, shown]);
 
   const props = useAnimatedProps(() => {
-    const text = `${symbol}${amountDigits(shown.value, indian, exact)}`;
+    const text = amountOf(shown.value, symbol, indian, exact);
     return { text, defaultValue: text } as object;
   });
 
   return (
-    <View accessible accessibilityRole="text" accessibilityLabel={`${symbol}${amountDigits(value, indian, exact)}`}>
+    <View accessible accessibilityRole="text" accessibilityLabel={amountOf(value, symbol, indian, exact)}>
       <AnimatedInput
         editable={false}
         focusable={false}
@@ -231,9 +231,8 @@ export function CountUp({
 }
 
 /** A grey block in the shape of what is still loading. */
-export function Skeleton({ height, width = '100%', round = radius.md, style }: {
+export function Skeleton({ height, round = radius.md, style }: {
   height: number;
-  width?: ViewStyle['width'];
   round?: number;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -247,7 +246,7 @@ export function Skeleton({ height, width = '100%', round = radius.md, style }: {
   const pulse = useAnimatedStyle(() => ({ opacity: glow.value }));
   return (
     <Animated.View
-      style={[{ height, width, borderRadius: round, backgroundColor: color.sunken }, style, pulse]}
+      style={[{ height, borderRadius: round, backgroundColor: color.sunken }, style, pulse]}
     />
   );
 }

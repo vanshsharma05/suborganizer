@@ -8,9 +8,9 @@
 
 import type { Expense, Income, Loan, PriceChange, Subscription, Transfer } from './api';
 import { cardBills, nextBill, type Bill } from './cards';
-import { parseISODate, shiftISODate, toISODate } from './dates';
+import { dayOf, shiftISODate } from './dates';
 import { arrivals } from './income';
-import { chargesOf } from './month';
+import { buildEntries, stillToPay, type Entry } from './month';
 import { methodLabel, type PaymentMethod } from './payment-methods';
 import { upcomingCharges } from './upcoming';
 
@@ -36,26 +36,30 @@ type Written = {
   transfers: readonly Transfer[];
   today: string;
   convert: Convert;
+  /** Every payment, when it is already worked out. See `buildEntries`. */
+  entries?: readonly Entry[];
 };
 
 /** Every amount that has moved, signed, and how it was paid. */
-function everyMove({ expenses, subs, changes, loans, incomes, transfers, today, convert }: Written): Moved[] {
+function everyMove({ expenses, loans, incomes, transfers, today, convert }: Written, entries: readonly Entry[]): Moved[] {
   const sign = { lent: -1, borrowed: 1 } as const;
   return [
     ...expenses.map((e) => ({
       method: methodLabel(e.payment_method), amount: -convert(e.amount, e.currency), on: e.spent_on, at: e.created_at,
       posted: e.posted_on,
     })),
-    ...subs.flatMap((s) => chargesOf(s, changes, today).map((c) => ({
-      method: methodLabel(s.payment_method), amount: -convert(c.amount, s.currency), on: c.on, at: null,
-    }))),
+    // One that is written down as a payment too is left out of these.
+    ...entries.filter((e) => e.kind === 'subscription').map((e) => ({
+      method: e.method, amount: -e.amount, on: e.on, at: null,
+    })),
     ...loans.flatMap((l) => [
       { method: methodLabel(l.payment_method), amount: sign[l.direction] * convert(l.amount, l.currency), on: l.given_on, at: l.created_at },
       ...l.repayments.map((r) => ({
         method: methodLabel(r.payment_method), amount: -sign[l.direction] * convert(r.amount, l.currency), on: r.paid_on, at: r.created_at,
       })),
     ]),
-    ...arrivals(incomes, '2000-01-01', today, convert).map((a) => ({
+    // What may not come has not come until its owner says so.
+    ...arrivals(incomes.filter((i) => i.sure), '2000-01-01', today, convert).map((a) => ({
       method: methodLabel(a.income.payment_method), amount: a.amount, on: a.on,
       at: a.income.repeats === 'once' ? a.income.created_at : null,
     })),
@@ -68,9 +72,6 @@ function everyMove({ expenses, subs, changes, loans, incomes, transfers, today, 
 }
 
 const round = (n: number): number => Math.round(n * 100) / 100;
-
-/** The local day a server time falls on. */
-const dayOf = (at: string): string => toISODate(new Date(at));
 
 /**
  * Whether something happened after a moment. On the same day the times decide.
@@ -108,6 +109,12 @@ export const holdsMoney = (m: PaymentMethod): boolean =>
 export const keptApart = (m: PaymentMethod): boolean =>
   m.kind === 'savings' || m.kind === 'invested' || m.kind === 'held';
 
+/** Leaves out what comes into, or goes out of, money kept for someone else. */
+export function ownOnly<T extends { payment_method?: string | null }>(list: readonly T[], methods: readonly PaymentMethod[]): T[] {
+  const notMine = new Set(methods.filter((m) => m.kind === 'held').map((m) => m.label));
+  return list.filter((x) => !notMine.has(methodLabel(x.payment_method)));
+}
+
 /** A card paid later. One that pays from a bank is a debit card. */
 export const isCredit = (m: PaymentMethod): boolean => m.kind === 'card' && m.bank_id === null;
 
@@ -123,7 +130,8 @@ const LATER_DAYS = 95;
  */
 export function pockets(methods: readonly PaymentMethod[], written: Written): Pocket[] {
   const { subs, today, convert } = written;
-  const moves = everyMove(written);
+  const entries = written.entries ?? buildEntries(written);
+  const moves = everyMove(written, entries);
   const first = methods.find((m) => m.kind === 'bank' && m.balance !== null) ?? null;
   const bankOf = (m: PaymentMethod): PaymentMethod | null =>
     m.bank_id !== null ? methods.find((b) => b.id === m.bank_id) ?? null
@@ -136,7 +144,7 @@ export function pockets(methods: readonly PaymentMethod[], written: Written): Po
     return [m.label, ids] as const;
   }));
   const later = methods.some(isCredit)
-    ? upcomingCharges(subs, shiftISODate(today, 1), shiftISODate(today, LATER_DAYS)) : [];
+    ? stillToPay(upcomingCharges(subs, shiftISODate(today, 1), shiftISODate(today, LATER_DAYS)), entries) : [];
 
   return methods.map((method) => {
     const bank = bankOf(method);
@@ -175,7 +183,7 @@ type Worth = {
   owe: number;
   saved: number;
   invested: number;
-  /** Other people's, all of it, and the part sitting among the owner's own. */
+  /** Other people's, all of it, and the part counted among the owner's own. */
   held: number;
   mixedIn: number;
 };
@@ -184,7 +192,7 @@ type Worth = {
 export function worth(all: readonly Pocket[]): Worth {
   const add = (wanted: (p: Pocket) => boolean): number =>
     round(all.filter(wanted).reduce((n, p) => n + (p.now ?? 0), 0));
-  const mixedIn = add((p) => p.method.kind === 'held' && p.bank !== null);
+  const mixedIn = add((p) => p.method.kind === 'held' && p.bank !== null && p.bank.balance !== null);
   return {
     have: round(add((p) => holdsMoney(p.method)) - mixedIn),
     // Paying a card too much does not make the other bills smaller.
@@ -197,5 +205,4 @@ export function worth(all: readonly Pocket[]): Worth {
 }
 
 /** The day its owner last said how much was in it. */
-export const setOn = (m: PaymentMethod): string | null =>
-  m.balance_at && parseISODate(dayOf(m.balance_at)) ? dayOf(m.balance_at) : null;
+export const setOn = (m: PaymentMethod): string | null => m.balance_at && dayOf(m.balance_at);

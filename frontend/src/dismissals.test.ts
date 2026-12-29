@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { activeIds, dismiss, DISMISSAL_TTL_DAYS, prune, restore } from './dismissals';
+import { activeIds, dismiss, DISMISSAL_TTL_DAYS, prune } from './dismissals';
 
 const TODAY = new Date(2026, 6, 31);
 
@@ -10,7 +10,7 @@ function daysAgo(n: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-describe('dismiss / restore', () => {
+describe('dismiss', () => {
   it('records the day it was dismissed', () => {
     expect(dismiss({}, 'bundled:a', TODAY)).toEqual({ 'bundled:a': '2026-07-31' });
   });
@@ -18,15 +18,6 @@ describe('dismiss / restore', () => {
   it('does not disturb other entries', () => {
     const map = dismiss({ 'rise:x': daysAgo(3) }, 'bundled:a', TODAY);
     expect(Object.keys(map).sort()).toEqual(['bundled:a', 'rise:x']);
-  });
-
-  it('restores one without touching the rest', () => {
-    const map = { 'a': daysAgo(1), 'b': daysAgo(2) };
-    expect(restore(map, 'a')).toEqual({ b: daysAgo(2) });
-  });
-
-  it('restoring something never dismissed is a no-op', () => {
-    expect(restore({ a: daysAgo(1) }, 'nope')).toEqual({ a: daysAgo(1) });
   });
 });
 

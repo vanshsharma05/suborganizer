@@ -56,6 +56,12 @@ type PriceChangeRow = {
   /** What old_amount was in. Null on rows written before the column existed. */
   old_currency: string | null;
   currency: string;
+  /** What else was true before. Null on rows written before the columns existed. */
+  old_method: string | null;
+  old_status: string | null;
+  /** Only when how often it is paid was changed. */
+  old_cycle: string | null;
+  old_renewal: string | null;
   changed_at: string;
 };
 
@@ -74,8 +80,12 @@ type ExpenseRow = {
   excluded: boolean;
   /** The day a bank counted it, when later. Decides which card bill it is on. */
   posted_on: string | null;
+  /** 'gmail' is only on rows that versions before 2.0 imported. */
+  source: 'manual' | 'gmail';
   /** The payment number on a screenshot, so it cannot be added twice. */
   message_id: string | null;
+  /** Set by versions before 2.0, on a charge for a subscription. */
+  subscription_id: string | null;
   notes: string | null;
   created_at: string;
 };
@@ -164,6 +174,8 @@ type IncomeRow = {
   amount: number;
   currency: string;
   starts_on: string;
+  /** The day of the month it comes, when a shorter month cut `starts_on` short. */
+  anchor_day: number | null;
   repeats: 'once' | BillingCycle;
   ended_on: string | null;
   /** False for money that may not come. */
@@ -295,7 +307,7 @@ export type Database = {
       };
       incomes: {
         Row: IncomeRow;
-        Insert: Omit<IncomeRow, 'created_at'>;
+        Insert: Omit<IncomeRow, 'created_at' | 'anchor_day'> & { anchor_day?: number | null };
         Update: Partial<Omit<IncomeRow, 'id' | 'user_id' | 'created_at'>>;
         Relationships: [];
       };

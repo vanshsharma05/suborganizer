@@ -1,9 +1,9 @@
 import { randomUUID } from 'expo-crypto';
 import { greetingName } from './apple';
 import { storedNamesFor, type CategoryId } from './categories';
-import { advanceRenewal, anchorDayOf, currentRenewal } from './cycles';
+import { anchorDayOf, currentRenewal } from './cycles';
 import type { Database } from './database.types';
-import { addDaysISO, todayISO } from './dates';
+import { addDaysISO, shiftISODate, todayISO } from './dates';
 import { SUBSCRIPTION_ID } from './entitlements';
 import type { MethodKind, MethodPatch, PaymentMethod } from './payment-methods';
 import { once } from './once';
@@ -52,7 +52,7 @@ export type Subscription = {
   created_at?: string;
 };
 
-/** One logged amount change, newest first. Written by a trigger, never by us. */
+/** One logged change of price, or of how it is paid. Written by a trigger, never by us. */
 export type PriceChange = {
   id: string;
   subscription_id: string;
@@ -69,6 +69,12 @@ export type PriceChange = {
   old_currency?: string | null;
   /** The currency `new_amount` is in, and the subscription's currency now. */
   currency: string;
+  /** What else was true before. Null when it was not known. */
+  old_method?: string | null;
+  old_status?: string | null;
+  /** Only when how often it is paid was changed. */
+  old_cycle?: string | null;
+  old_renewal?: string | null;
   changed_at: string;
 };
 
@@ -116,9 +122,7 @@ async function currentUserId(): Promise<string> {
 // ------------------------------------------------------------------ profile --
 
 export async function fetchProfile(): Promise<User | null> {
-  // Session, not getUser — see currentUserId. This runs on every cold start and
-  // on every foreground, so the saved round trip is the one the user waits on
-  // before Home can draw anything.
+  // Session, not getUser: see currentUserId.
   const { data: auth } = await supabase.auth.getSession();
   const account = auth.session?.user;
   if (!account) return null;
@@ -135,6 +139,12 @@ export async function fetchProfile(): Promise<User | null> {
     throw new Error(describeError(error, 'Could not load your profile.'));
   }
 
+  const currency = profile?.primary_currency ?? 'INR';
+  // Kept in the session as well, so the app opens in it with no signal.
+  if (currency !== (account.user_metadata.primary_currency ?? 'INR')) {
+    void supabase.auth.updateUser({ data: { primary_currency: currency } });
+  }
+
   return {
     id: account.id,
     email: account.email ?? '',
@@ -144,7 +154,7 @@ export async function fetchProfile(): Promise<User | null> {
     // what that looks like. See apple.ts.
     name: greetingName({ storedName: profile?.name, email: account.email }),
     is_pro: profile?.is_pro ?? false,
-    primary_currency: profile?.primary_currency ?? 'INR',
+    primary_currency: currency,
   };
 }
 
@@ -184,8 +194,8 @@ export async function updatePrimaryCurrency(currency: string): Promise<void> {
  * install the ability to delete anybody. The function reads auth.uid() itself,
  * so it can only ever delete its own caller. See supabase/schema.sql.
  *
- * Profiles, subscriptions and price changes all cascade, so there is nothing to
- * tidy up afterwards beyond signing out locally.
+ * Every table cascades from that row, so there is nothing to tidy up afterwards
+ * beyond signing out locally.
  */
 export async function deleteAccount(): Promise<void> {
   const { error } = await supabase.rpc('delete_me');
@@ -194,12 +204,6 @@ export async function deleteAccount(): Promise<void> {
 
 /**
  * Hands a purchase token to the server and gets back a deadline.
- *
- * This replaces `setProFlag`, which did the opposite thing: it let the phone
- * tell the server what it owned. `profiles.is_pro` is no longer writable by the
- * client at all — schema.sql revokes the column — so the old call had already
- * stopped working in production, silently, which is its own small lesson about
- * grants that are only enforced server side.
  *
  * The token is a lookup key and nothing more. Nothing in it is believed: the
  * function asks Google directly what it represents, and the caller's identity
@@ -224,6 +228,29 @@ export async function verifySubscription(
   // A subscription always has an end date; `null` here means the server granted
   // access that does not expire, which only a human can arrange.
   return { expiresAt: typeof expiry === 'number' ? expiry : null };
+}
+
+// -------------------------------------------------------------- long lists --
+
+/** The most rows the server hands back at once. */
+const PAGE = 1000;
+
+/**
+ * A whole list, read in pages. The server stops at a thousand rows without
+ * saying so, and a total missing its oldest payments looks exactly like a
+ * correct one. The order must end in `id`, so no page skips or repeats a row.
+ */
+async function everyPage<T>(
+  read: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  problem: string,
+): Promise<T[]> {
+  const all: T[] = [];
+  for (let start = 0; ; start += PAGE) {
+    const { data, error } = await read(start, start + PAGE - 1);
+    if (error || !data) throw new Error(describeError(error, problem));
+    all.push(...data);
+    if (data.length < PAGE) return all;
+  }
 }
 
 // ------------------------------------------------------------ subscriptions --
@@ -293,46 +320,31 @@ export async function snoozeSubscription(id: string, days: number): Promise<Subs
   return updateSub(id, { snoozed_until: addDaysISO(new Date(), Math.max(1, days)) });
 }
 
+/**
+ * Quiet about this renewal until it has gone out. The date itself stays, so the
+ * payment is still counted as one to come.
+ */
 export async function keepSubscription(sub: Subscription): Promise<Subscription> {
-  return updateSub(sub.id, {
-    // Rolled to the present before being advanced. Advancing the stored date
-    // alone moved a three-month-stale subscription to two months stale, so
-    // the reminder came straight back and "Keep it" looked like a dead button.
-    // The anchor is what stops this drifting. Advancing from the stored date
-    // alone loses the billing day the first time it crosses a February: 31
-    // January is stored as 28 February, the next advance gives 28 March, and
-    // every renewal after that is three days early forever. Passing the
-    // anchor through both steps keeps 31 -> 28 Feb -> 31 Mar.
-    next_renewal: advanceRenewal(
-      currentRenewal(sub.next_renewal, sub.billing_cycle, todayISO(), sub.anchor_day),
-      sub.billing_cycle,
-      sub.anchor_day,
-    ),
-    snoozed_until: null,
-  });
+  const on = currentRenewal(sub.next_renewal, sub.billing_cycle, todayISO(), sub.anchor_day);
+  return updateSub(sub.id, { snoozed_until: shiftISODate(on, 1) });
 }
 
 // ------------------------------------------------------------ price changes --
 
 /**
- * Amount changes for the signed-in user, newest first.
+ * Changes to what is paid and how, newest first.
  *
  * Rows are inserted by the `subscriptions_log_price_change` trigger, so this
  * catches every edit, whichever version of the app made it.
  */
-export async function listPriceChanges(limit = 50): Promise<PriceChange[]> {
-  const { data, error } = await supabase
+export async function listPriceChanges(): Promise<PriceChange[]> {
+  const rows = await everyPage((from, to) => supabase
     .from('price_changes')
-    .select('id, subscription_id, old_amount, new_amount, old_currency, currency, changed_at')
+    .select('id, subscription_id, old_amount, new_amount, old_currency, currency, old_method, old_status, old_cycle, old_renewal, changed_at')
     .order('changed_at', { ascending: false })
-    .limit(limit);
-  if (error) throw new Error(describeError(error, 'Could not load price changes.'));
-
-  return (data ?? []).map((r) => ({
-    ...r,
-    old_amount: Number(r.old_amount),
-    new_amount: Number(r.new_amount),
-  }));
+    .order('id')
+    .range(from, to), 'Could not load price changes.');
+  return rows.map((r) => ({ ...r, old_amount: Number(r.old_amount), new_amount: Number(r.new_amount) }));
 }
 
 // ------------------------------------------------------------------ expenses --
@@ -365,34 +377,20 @@ export type ExpenseInput = Omit<Expense, 'id' | 'user_id' | 'created_at'>;
 const EXPENSE_COLUMNS =
   'id, user_id, merchant, amount, currency, spent_on, category, payment_method, for_work, excluded, posted_on, message_id, notes, created_at';
 
-/** The most rows the server hands back at once. */
-const PAGE = 1000;
-
 function toExpense(row: Expense): Expense {
   return { ...row, amount: Number(row.amount) };
 }
 
-/**
- * Every payment since a day, newest first.
- *
- * Read in pages, because the server stops at a thousand rows without saying so
- * and a total missing its oldest payments looks exactly like a correct one.
- * `id` breaks ties, so a page boundary cannot skip or repeat a row.
- */
-export async function listExpenses(fromISO: string): Promise<Expense[]> {
-  const all: Expense[] = [];
-  for (let start = 0; ; start += PAGE) {
-    const { data, error } = await supabase
-      .from('expenses')
-      .select(EXPENSE_COLUMNS)
-      .gte('spent_on', fromISO)
-      .order('spent_on', { ascending: false })
-      .order('id')
-      .range(start, start + PAGE - 1);
-    if (error) throw new Error(describeError(error, 'Could not load your spending.'));
-    all.push(...data.map(toExpense));
-    if (data.length < PAGE) return all;
-  }
+/** Every payment since a day, newest first. */
+export async function listExpenses(since: string): Promise<Expense[]> {
+  const rows = await everyPage<Expense>((from, to) => supabase
+    .from('expenses')
+    .select(EXPENSE_COLUMNS)
+    .gte('spent_on', since)
+    .order('spent_on', { ascending: false })
+    .order('id')
+    .range(from, to), 'Could not load your spending.');
+  return rows.map(toExpense);
 }
 
 export async function createExpense(input: ExpenseInput): Promise<Expense> {
@@ -519,15 +517,15 @@ export type TransferInput = Omit<Transfer, 'id' | 'created_at'>;
 const TRANSFER_COLUMNS = 'id, from_method, to_method, amount, currency, moved_on, created_at';
 
 export async function listTransfers(since: string): Promise<Transfer[]> {
-  const { data, error } = await supabase
+  const rows = await everyPage<Transfer>((from, to) => supabase
     .from('transfers')
     .select(TRANSFER_COLUMNS)
     .gte('moved_on', since)
     .order('moved_on', { ascending: false })
     .order('created_at', { ascending: false })
-    .limit(1000);
-  if (error) throw new Error(describeError(error, 'Could not load the money you moved.'));
-  return data.map((t) => ({ ...t, amount: Number(t.amount) }));
+    .order('id')
+    .range(from, to), 'Could not load the money you moved.');
+  return rows.map((t) => ({ ...t, amount: Number(t.amount) }));
 }
 
 export async function createTransfer(input: TransferInput): Promise<Transfer> {
@@ -590,13 +588,13 @@ const toLoan = (row: Loan): Loan => ({
 });
 
 export async function listLoans(): Promise<Loan[]> {
-  const { data, error } = await supabase
+  const rows = await everyPage<Loan>((from, to) => supabase
     .from('loans')
     .select(LOAN_COLUMNS)
     .order('given_on', { ascending: false })
-    .order('id');
-  if (error) throw new Error(describeError(error, 'Could not load who owes what.'));
-  return data.map(toLoan);
+    .order('id')
+    .range(from, to), 'Could not load who owes what.');
+  return rows.map(toLoan);
 }
 
 export async function createLoan(input: LoanInput): Promise<Loan> {
@@ -622,7 +620,7 @@ export async function createLoans(inputs: readonly LoanInput[]): Promise<Loan[]>
   return data.map(toLoan);
 }
 
-export async function updateLoan(id: string, input: Partial<LoanInput>): Promise<Loan> {
+export async function updateLoan(id: string, input: LoanInput): Promise<Loan> {
   const { data, error } = await supabase
     .from('loans')
     .update(input)
@@ -633,6 +631,13 @@ export async function updateLoan(id: string, input: Partial<LoanInput>): Promise
   return toLoan(data);
 }
 
+/** Gives up on several, or expects them again, all together. */
+export async function closeLoans(ids: readonly string[], on: string | null): Promise<Loan[]> {
+  const { data, error } = await supabase.from('loans').update({ closed_on: on }).in('id', ids).select(LOAN_COLUMNS);
+  if (error) throw new Error(describeError(error, 'Could not save that.'));
+  return data.map(toLoan);
+}
+
 export async function deleteLoan(id: string): Promise<void> {
   const { error } = await supabase.from('loans').delete().eq('id', id);
   if (error) throw new Error(describeError(error, 'Could not delete that.'));
@@ -641,15 +646,16 @@ export async function deleteLoan(id: string): Promise<void> {
 /** Several at once, because one amount can settle more than one loan. */
 export async function addRepayments(
   repayments: readonly (RepaymentInput & { loan_id: string })[],
-): Promise<void> {
+): Promise<(Repayment & { loan_id: string })[]> {
   const user_id = await currentUserId();
-  const { error } = await once<{ id: string }[]>({
+  const { data, error } = await once<(Repayment & { loan_id: string })[]>({
     table: 'loan_payments', input: repayments, count: repayments.length, newId: randomUUID,
     insert: (ids) => supabase.from('loan_payments')
-      .insert(repayments.map((r, i) => ({ ...r, id: ids[i], user_id }))).select('id'),
-    read: (ids) => supabase.from('loan_payments').select('id').in('id', ids),
+      .insert(repayments.map((r, i) => ({ ...r, id: ids[i], user_id }))).select(`loan_id, ${REPAYMENT_COLUMNS}`),
+    read: (ids) => supabase.from('loan_payments').select(`loan_id, ${REPAYMENT_COLUMNS}`).in('id', ids),
   });
-  if (error) throw new Error(describeError(error, 'Could not save that.'));
+  if (error || !data) throw new Error(describeError(error, 'Could not save that.'));
+  return data.map((r) => ({ ...r, amount: Number(r.amount) }));
 }
 
 export async function deleteRepayment(id: string): Promise<void> {
@@ -667,6 +673,8 @@ export type Income = {
   /** The first day it came, or will come. */
   starts_on: string;
   repeats: 'once' | 'weekly' | 'monthly' | 'yearly';
+  /** The day of the month it comes, when a shorter month cut `starts_on` short. */
+  anchor_day?: number | null;
   /** The first day it no longer comes. */
   ended_on: string | null;
   /** False for money that may not come. */
@@ -680,18 +688,18 @@ export type Income = {
 export type IncomeInput = Omit<Income, 'id' | 'created_at'>;
 
 const INCOME_COLUMNS =
-  'id, name, amount, currency, starts_on, repeats, ended_on, sure, excluded, payment_method, created_at';
+  'id, name, amount, currency, starts_on, anchor_day, repeats, ended_on, sure, excluded, payment_method, created_at';
 
 const toIncome = (row: Income): Income => ({ ...row, amount: Number(row.amount) });
 
 export async function listIncomes(): Promise<Income[]> {
-  const { data, error } = await supabase
+  const rows = await everyPage<Income>((from, to) => supabase
     .from('incomes')
     .select(INCOME_COLUMNS)
     .order('starts_on', { ascending: false })
-    .order('id');
-  if (error) throw new Error(describeError(error, 'Could not load the money coming in.'));
-  return data.map(toIncome);
+    .order('id')
+    .range(from, to), 'Could not load the money coming in.');
+  return rows.map(toIncome);
 }
 
 export async function createIncome(input: IncomeInput): Promise<Income> {
@@ -738,17 +746,13 @@ export type Change = {
   undone_at: string | null;
 };
 
-const CHANGES_SHOWN = 100;
-
 /** What was changed or deleted in the last 90 days, newest first. */
 export async function listHistory(): Promise<Change[]> {
-  const { data, error } = await supabase
+  return everyPage<Change>((from, to) => supabase
     .from('history')
     .select('id, item, item_id, action, before, after, at, undone_at')
     .order('id', { ascending: false })
-    .limit(CHANGES_SHOWN);
-  if (error) throw new Error(describeError(error, 'Could not load your changes.'));
-  return data as Change[];
+    .range(from, to) as PromiseLike<{ data: Change[] | null; error: unknown }>, 'Could not load your changes.');
 }
 
 /** Puts a changed or deleted thing back exactly as it was. */

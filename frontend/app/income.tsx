@@ -4,9 +4,10 @@ import { View } from 'react-native';
 import { AmountForm } from '@/src/amount-form';
 import type { Income, IncomeInput } from '@/src/api';
 import { shiftISODate } from '@/src/dates';
+import { dayName } from '@/src/day-grid';
 import { incomeDates } from '@/src/income';
 import { toTyped } from '@/src/keypad';
-import { dayLabel, ordinal } from '@/src/labels';
+import { dayWords, ordinal } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { findPerson, openDebts } from '@/src/loans';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
@@ -64,8 +65,9 @@ function Form({ from }: { from?: Income }) {
   const [on, setOn] = useState(from?.starts_on ?? today);
   const [method, setMethod] = useState<string | null>(() => {
     const used = methodLabel((from ?? incomes[0])?.payment_method);
+    if (from || used !== NO_METHOD) return used === NO_METHOD ? null : used;
     // Most money arrives in a bank account.
-    return used !== NO_METHOD ? used : methods.find((m) => m.kind === 'bank')?.label ?? methods[0]?.label ?? null;
+    return methods.find((m) => m.kind === 'bank')?.label ?? methods[0]?.label ?? null;
   });
   const [sure, setSure] = useState(from?.sure ?? true);
   const [excluded, setExcluded] = useState(from?.excluded ?? false);
@@ -92,6 +94,8 @@ function Form({ from }: { from?: Income }) {
     amount: Number(typed),
     currency: from?.currency ?? currency,
     starts_on: on,
+    // The 31st stays the 31st, though it started in a shorter month.
+    anchor_day: on === from?.starts_on ? from.anchor_day ?? null : null,
     repeats,
     ended_on: from?.ended_on ?? null,
     sure,
@@ -107,7 +111,8 @@ function Form({ from }: { from?: Income }) {
   /** A friend paying back is not income. Written as both, it would count twice. */
   const addNew = (): void => {
     const debts = openDebts(loans, 'lent', today, convert);
-    const friend = repeating ? null : findPerson(debts, name);
+    // Nobody has paid back money that is still to come.
+    const friend = repeating || on > today ? null : findPerson(debts, name);
     if (!friend) return add();
     const all = input.amount >= friend.amount;
     const extra = Math.max(0, Math.round((input.amount - friend.amount) * 100) / 100);
@@ -134,19 +139,21 @@ function Form({ from }: { from?: Income }) {
 
   const save = (): void => {
     if (!from) return addNew();
-    const [next] = incomeDates(from, shiftISODate(today, 1), shiftISODate(today, 400));
+    // The new details may move the day, so the next one is counted with them.
+    const [next] = incomeDates({ ...from, ...input }, shiftISODate(today, 1), shiftISODate(today, 400));
     const came = from.repeats !== 'once' && from.starts_on <= today;
-    if (!came || !next || from.amount === input.amount) return void finish(() => saveIncome(from.id, input));
+    const same = from.amount === input.amount && from.sure === sure && methodLabel(from.payment_method) === methodLabel(method);
+    if (!came || !repeating || !next || same) return void finish(() => saveIncome(from.id, input));
 
-    // A raise must not rewrite what was earned last year.
+    // A raise or a new bank must not rewrite what was earned last year.
     ask({
       title: 'From when?',
-      body: `Use the new amount from ${dayLabel(next, today)}, or for past ones too?`,
+      body: `Use the new details from ${dayWords(next, today)}, or for past ones too?`,
       icon: 'calendar',
       stay: 'Go back',
       answers: [
         { label: 'All of them', onPress: () => void finish(() => saveIncome(from.id, input)) },
-        { label: `From ${dayLabel(next, today)}`, onPress: () => void finish(() => changeIncomeFrom(from.id, next, input)) },
+        { label: `From ${dayWords(next, today)}`, onPress: () => void finish(() => changeIncomeFrom(from.id, next, input)) },
       ],
     });
   };
@@ -210,7 +217,7 @@ function Form({ from }: { from?: Income }) {
       <Text kind="label" tone="soft">{repeating ? 'First time' : 'When'}</Text>
       <DayPicker value={on} onChange={setOn} title={repeating ? 'The first time it comes' : 'When does it come?'} testID="income-day" />
       {repeats === 'monthly' && (
-        <Text kind="small" tone="muted">Then on the {ordinal(on)} of every month, by itself.</Text>
+        <Text kind="small" tone="muted">Then on the {input.anchor_day ? dayName(input.anchor_day) : ordinal(on)} of every month, by itself.</Text>
       )}
 
       <Text kind="label" tone="soft">Where did it go?</Text>

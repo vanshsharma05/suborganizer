@@ -31,6 +31,9 @@ describe('incomeDates', () => {
   it('returns to the 31st after a short month', () => {
     expect(incomeDates(salary(), '2027-01-01', '2027-04-30')).toEqual(['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']);
   });
+  it('returns to its own day when it started in a short month', () => {
+    expect(incomeDates(salary({ starts_on: '2027-02-28', anchor_day: 31 }), '2027-02-01', '2027-04-30')).toEqual(['2027-02-28', '2027-03-31', '2027-04-30']);
+  });
   it('includes both ends', () => expect(incomeDates(salary(), '2026-12-31', '2026-12-31')).toEqual(['2026-12-31']));
   it('never comes before the first day', () => {
     expect(incomeDates(salary(), '2026-01-01', '2026-11-30')).toEqual(['2026-10-31', '2026-11-30']);
@@ -81,7 +84,7 @@ describe('monthFlow', () => {
 
 describe('nextMoves', () => {
   const next = (over: object = {}) => nextMoves({
-    subs: [sub()], incomes: [salary()], loans: [loan()], pockets: [], today: TODAY, until: '2027-01-10', convert: same, ...over,
+    entries: [], subs: [sub()], incomes: [salary()], loans: [loan()], pockets: [], today: TODAY, until: '2027-01-10', convert: same, ...over,
   });
   it('mixes money out and money in by date', () => {
     expect(next().map((m) => [m.kind, m.on, m.amount])).toEqual([
@@ -176,7 +179,7 @@ describe('pockets', () => {
     });
     it('shows up in what is next', () => {
       const moves = nextMoves({
-        subs: [], incomes: [], loans: [], pockets: all([visa]), today: TODAY, until: '2027-01-10', convert: same,
+        entries: [], subs: [], incomes: [], loans: [], pockets: all([visa]), today: TODAY, until: '2027-01-10', convert: same,
       });
       expect(moves).toMatchObject([{ kind: 'bill', on: '2027-01-05', amount: -3000, card: 'Visa' }]);
     });

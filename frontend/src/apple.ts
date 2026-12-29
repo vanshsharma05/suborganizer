@@ -63,7 +63,7 @@ export function fullNameFrom(name: AppleName): string | null {
  * Relay addresses are the reason this exists, but the test is on the shape
  * rather than the domain, so a stored name that came from one still reads as
  * junk after the address itself has been forgotten. Eight or more characters of
- * unbroken lowercase hex is not a name anybody gave themselves; "ada" and "bob"
+ * unbroken lowercase hex is not a name anybody gave themselves; "ada" and "abe"
  * are hex too, which is why the length floor is there.
  */
 export function isMachineAddress(handle: string | null | undefined): boolean {
@@ -74,19 +74,13 @@ export function isMachineAddress(handle: string | null | undefined): boolean {
 /**
  * What to call this person, given everything we know.
  *
- * The order is what each source can be trusted for: a name Apple handed us was
- * typed by the user, a name already on the profile was too, and the local part
- * of an address is a guess that happens to be right for most people and hex for
- * anyone hiding their email.
+ * A name on the profile was typed by its owner. The first part of an address is
+ * a guess that is right for most people and hex for anyone hiding their email.
  */
 export function greetingName(opts: {
-  appleName?: AppleName;
   storedName?: string | null;
   email?: string | null;
 }): string {
-  const fromApple = fullNameFrom(opts.appleName ?? null);
-  if (fromApple) return fromApple;
-
   const stored = clean(opts.storedName);
   if (stored && !isMachineAddress(stored)) return stored;
 

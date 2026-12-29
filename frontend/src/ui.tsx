@@ -3,10 +3,10 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
-import React, { useEffect, useState } from 'react';
+import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Modal, RefreshControl, ScrollView, StyleSheet,
+  BackHandler, ActivityIndicator, KeyboardAvoidingView, Modal, RefreshControl, ScrollView, StyleSheet,
   TextInput, View, type RefreshControlProps, type StyleProp, type TextInputProps, type ViewStyle,
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -29,10 +29,32 @@ export type Icon = keyof typeof Ionicons.glyphMap;
 
 // ------------------------------------------------------------------ headers --
 
-/** Leaves the screen, or goes home when it was opened from outside the app. */
+/**
+ * Leaves the screen, or goes home when it was opened from outside the app. Does
+ * nothing once the screen has been left, so a slow save cannot close the next one.
+ */
 export function useClose(): () => void {
   const router = useRouter();
-  return () => (router.canGoBack() ? router.back() : router.replace('/home'));
+  const screen = useNavigation();
+  return () => {
+    if (!screen.isFocused()) return;
+    if (router.canGoBack()) router.back();
+    else router.replace('/home');
+  };
+}
+
+/**
+ * The phone's own back button, while this screen is the one in front. Listens
+ * once, so whatever opens over the screen later hears it first. Return false to
+ * let it do what it always does.
+ */
+export function usePhoneBack(onBack: () => boolean): void {
+  const latest = useRef(onBack);
+  latest.current = onBack;
+  useFocusEffect(useCallback(() => {
+    const back = BackHandler.addEventListener('hardwareBackPress', () => latest.current());
+    return () => back.remove();
+  }, []));
 }
 
 /** Pull down to fetch again, for a list that draws its own scroll view. */
@@ -130,7 +152,7 @@ export function TabTitle({ title, right }: { title: string; right?: React.ReactN
   const s = useStyles();
   return (
     <View style={s.tabTitle}>
-      <Text kind="title" accessibilityRole="header" style={s.fill}>{title}</Text>
+      <Text kind="title" fit accessibilityRole="header" style={s.fill}>{title}</Text>
       {right && <View style={s.tabAction}>{right}</View>}
     </View>
   );
@@ -192,7 +214,7 @@ export function Button({ label, onPress, look = 'filled', icon, busy, disabled, 
       ) : (
         <>
           {icon && <Ionicons name={icon} size={20} color={ink} />}
-          <Text kind="strong" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75} style={[s.shrink, { color: ink }]}>{label}</Text>
+          <Text kind="strong" fit maxFontSizeMultiplier={1.2} style={[s.shrink, { color: ink }]}>{label}</Text>
         </>
       )}
     </Press>
@@ -239,7 +261,7 @@ export function Chip({ label, icon, selected = false, onPress, role = 'radio', t
       testID={testID}
     >
       {icon && <Ionicons name={icon} size={18} color={selected ? color.onFill : color.soft} />}
-      <Text kind="label" tone={selected ? 'onFill' : 'ink'} numberOfLines={1}>{label}</Text>
+      <Text kind="label" tone={selected ? 'onFill' : 'ink'} numberOfLines={1} style={s.shrink}>{label}</Text>
     </Press>
   );
 }
@@ -253,7 +275,8 @@ export function Segmented<T extends string>({ options, value, onChange, style }:
 }) {
   const s = useStyles();
   const [width, setWidth] = useState(0);
-  const at = Math.max(0, options.findIndex((o) => o.value === value));
+  const found = options.findIndex((o) => o.value === value);
+  const at = Math.max(0, found);
   const slot = (width - 8) / options.length;
   const x = useSharedValue(at);
 
@@ -265,7 +288,7 @@ export function Segmented<T extends string>({ options, value, onChange, style }:
 
   return (
     <View style={[s.segments, style]} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-      {width > 0 && <Animated.View style={[s.segmentPill, { width: slot }, pill]} />}
+      {width > 0 && found >= 0 && <Animated.View style={[s.segmentPill, { width: slot }, pill]} />}
       {options.map((o) => (
         <Press
           key={o.value}
@@ -276,7 +299,7 @@ export function Segmented<T extends string>({ options, value, onChange, style }:
           style={s.segment}
           testID={`segment-${o.value}`}
         >
-          <Text kind="label" tone={o.value === value ? 'ink' : 'muted'} numberOfLines={1}>{o.label}</Text>
+          <Text kind="label" tone={o.value === value ? 'ink' : 'muted'} fit maxFontSizeMultiplier={1.2}>{o.label}</Text>
         </Press>
       ))}
     </View>
@@ -342,7 +365,7 @@ export function Row({ lead, title, detail, detailTone = 'muted', right, action, 
     <View style={[s.row, !action && line]}>
       {lead}
       <View style={s.fill}>
-        <Text kind="strong" numberOfLines={1}>{title}</Text>
+        <Text kind="strong" numberOfLines={2}>{title}</Text>
         {detail !== undefined && (
           <Text kind="small" tone={detailTone} numberOfLines={2}>{detail}</Text>
         )}
@@ -399,7 +422,7 @@ export function BrandIcon({ name, domain, category, size = 44 }: {
       {loaded !== domain && (
         // Only a slow connection gets to see the letter.
         <Animated.View entering={FadeIn.delay(500)} style={styles.letter}>
-          <Text kind="strong" maxFontSizeMultiplier={1} style={{ color: '#5B5868', fontSize: size * 0.4, lineHeight: size * 0.5 }}>{name[0]}</Text>
+          <Text kind="strong" maxFontSizeMultiplier={1} style={{ color: '#5B5868', fontSize: size * 0.4, lineHeight: size * 0.5 }}>{[...name][0]}</Text>
         </Animated.View>
       )}
       <Image
@@ -465,8 +488,10 @@ export function Notice({ text, tone = 'bad', action, onAction }: {
 
 // -------------------------------------------------------------------- input --
 
-export function Field({ label, ref, ...input }: Omit<TextInputProps, 'style'> & {
+export function Field({ label, ref, action, ...input }: Omit<TextInputProps, 'style'> & {
   label: string;
+  /** A button at the end of the line. */
+  action?: { icon: React.ComponentProps<typeof Ionicons>['name']; label: string; onPress: () => void };
   ref?: React.Ref<TextInput>;
 }) {
   const s = useStyles();
@@ -491,8 +516,13 @@ export function Field({ label, ref, ...input }: Omit<TextInputProps, 'style'> & 
           setFocused(false);
           input.onBlur?.(e);
         }}
-        style={s.input}
+        style={[s.input, action && s.beside]}
       />
+      {action && (
+        <Press onPress={action.onPress} label={action.label} style={s.action}>
+          <Ionicons name={action.icon} size={22} color={color.soft} />
+        </Press>
+      )}
     </View>
   );
 }
@@ -567,7 +597,10 @@ export function Sheet({ open, onClose, title, children }: {
     if (!mounted) return;
     if (open) {
       // Opened again before it had finished closing.
-      if (height.value > 0) up.value = withSpring(1, motion.settle);
+      if (height.value > 0) {
+        up.value = withSpring(1, motion.settle);
+        pull.value = withSpring(0, motion.settle);
+      }
       return;
     }
     up.value = withTiming(0, { duration: 230, easing: Easing.in(Easing.quad) }, (finished) => {
@@ -673,7 +706,7 @@ const useStyles = themed((t) => ({
   },
   chip: {
     flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 46, paddingHorizontal: 16,
-    borderRadius: radius.pill, backgroundColor: t.color.card, maxWidth: 240,
+    borderRadius: radius.pill, backgroundColor: t.color.card, maxWidth: '100%',
   },
   chipOn: { backgroundColor: t.color.fill },
 
@@ -710,6 +743,8 @@ const useStyles = themed((t) => ({
     borderWidth: 1.5, borderColor: t.color.card,
   },
   fieldOn: { borderColor: t.color.accent },
+  beside: { paddingRight: 44 },
+  action: { position: 'absolute', right: 4, top: 6, width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   input: { fontFamily: FONT, fontSize: 17, fontWeight: '500', color: t.color.ink, padding: 0, minHeight: 26 },
   search: {
     flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, paddingHorizontal: 16,

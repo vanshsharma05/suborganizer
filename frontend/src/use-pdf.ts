@@ -13,14 +13,15 @@ type PdfKind = Extract<Want, 'report' | 'claim' | 'statement'>;
 
 export function usePdf(): {
   make: (kind: PdfKind, name: string, html: () => string) => Promise<void>;
-  busy: boolean;
+  /** The one being made. */
+  busy: PdfKind | null;
   problem: string | null;
   /** What to show the paywall for, once one more is asked for without Pro. */
   locked: PdfKind | null;
   unlock: () => void;
 } {
   const { unlocked } = usePurchases();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<PdfKind | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [locked, setLocked] = useState<PdfKind | null>(null);
 
@@ -28,14 +29,14 @@ export function usePdf(): {
     if (busy) return;
     setProblem(null);
     if (!unlocked && (await AsyncStorage.getItem(FREE_PDF_KEY).catch(() => null))) return setLocked(kind);
-    setBusy(true);
+    setBusy(kind);
     try {
       await sharePdf(html(), name);
       if (!unlocked) await AsyncStorage.setItem(FREE_PDF_KEY, '1').catch(() => {});
     } catch {
       setProblem('Could not make the PDF. Please try again.');
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
 

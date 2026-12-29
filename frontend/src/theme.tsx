@@ -3,8 +3,8 @@
  *
  * Lilac warming to orange, like early morning, for the panels that hold the
  * main number. Orange for the one thing to press. Near-black for the bar at the
- * bottom, white cards on a pale page. Text sizes start at 14 and
- * body text at 17, because the people using this are 15 to 60 and beyond.
+ * bottom, white cards on a pale page. Text sizes start at 14 and body text at
+ * 17, because the people using this are 15 to 60 and beyond.
  *
  * Styles are built per theme: `const useStyles = themed((t) => ({ ... }))`.
  */
@@ -34,7 +34,7 @@ const light = {
   panelChip: '#FFFFFF',
   /** Bars of a chart on a panel that are not the chosen one. */
   panelBar: 'rgba(255,255,255,0.6)',
-  /** Bars, marks and switches. Never small text. */
+  /** Bars, lines and marks. Never small text. */
   violet: '#8B7CEB',
   /** Violet as text or an icon, on a page, card or tint. */
   accent: '#4A3BB0',
@@ -115,7 +115,7 @@ export const GRADIENTS = {
   bad: ['#D6453B', '#A81D16'],
 } as const;
 
-/** Springs, by what is moving. Every animation in the app uses one of these. */
+/** The springs most things move with, by what is moving. */
 export const motion = {
   press: { damping: 25, stiffness: 420, mass: 0.6 },
   arrive: { damping: 22, stiffness: 190, mass: 0.9 },
@@ -125,7 +125,7 @@ export const motion = {
   draw: 900,
 } as const;
 
-export const radius = { sm: 12, md: 18, lg: 26, xl: 38, pill: 999 } as const;
+export const radius = { md: 18, lg: 26, xl: 38, pill: 999 } as const;
 
 /** Space between a screen's edge and its content. */
 export const GUTTER = 18;

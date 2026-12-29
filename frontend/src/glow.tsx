@@ -134,7 +134,7 @@ function Spark({ order, height, clock }: { order: number; height: number; clock:
 const BURST = 16;
 
 /** Sparks thrown out from the middle of its parent, once, when it appears. */
-export function Burst({ reach = 90, delay = 0 }: { reach?: number; delay?: number }) {
+export function Burst({ reach, delay }: { reach: number; delay: number }) {
   const out = useSharedValue(0);
   useEffect(() => {
     out.value = withDelay(delay, withTiming(1, { duration: 850, easing: Easing.out(Easing.cubic) }));

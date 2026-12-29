@@ -76,7 +76,7 @@ describe('advanceRenewal', () => {
   });
 
   it('always moves forward, never sideways', () => {
-    // Steps a whole year one month at a time, which walks every month-length
+    // Steps two whole years one month at a time, which walks every month-length
     // combination including the February clamp.
     let iso = '2026-01-31';
     for (let i = 0; i < 24; i++) {

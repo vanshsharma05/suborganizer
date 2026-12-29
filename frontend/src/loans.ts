@@ -22,6 +22,10 @@ export function owedOn(loan: Loan): number {
 /** "Rahul", "rahul " and "RAHUL" are one friend. */
 export const personKey = (name: string): string => name.trim().toLowerCase().replace(/\s+/g, ' ');
 
+/** Everyone in a list of loans, by key. The order of the loans decides theirs. */
+export const peopleIn = (loans: readonly Loan[]): Map<string, string> =>
+  new Map(loans.map((l) => [personKey(l.person), l.person.trim()]));
+
 /** Everything one person owes in one direction. */
 export type Debt = {
   key: string;
@@ -73,22 +77,26 @@ export function openDebts(
 
 /**
  * Splits an amount given back across someone's loans, the earliest due first.
- * Loans in another currency are left out, because one note cannot settle both.
+ * Each part is in its loan's own currency. `worth` is what one of that currency
+ * is in the one that was handed over.
  */
 export function splitRepayment(
   loans: readonly Loan[],
   amount: number,
-  currency: string,
+  worth: (loan: Loan) => number = () => 1,
 ): { loan_id: string; amount: number }[] {
   let left = round(amount);
   const out: { loan_id: string; amount: number }[] = [];
   for (const loan of [...loans].sort(byDue)) {
     if (left <= 0) break;
-    if (loan.currency !== currency) continue;
-    const part = Math.min(left, owedOn(loan));
+    const rate = worth(loan);
+    const owed = owedOn(loan);
+    // A rate is only roughly right, so within a hundredth settles it.
+    const all = left >= owed * rate * (rate === 1 ? 1 : 0.99);
+    const part = all ? owed : Math.min(owed, round(left / rate));
     if (part <= 0) continue;
     out.push({ loan_id: loan.id, amount: part });
-    left = round(left - part);
+    left = round(left - part * rate);
   }
   return out;
 }

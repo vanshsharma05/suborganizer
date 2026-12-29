@@ -46,11 +46,11 @@ describe('findPriceRises', () => {
     expect(rises).toEqual([]);
   });
 
-  /** The reverse direction, which subtraction alone would have let through. */
-  it('ignores a currency change even when the number happens to fall', () => {
+  /** The other way round, where the number looks like an ordinary rise. */
+  it('ignores a currency change that looks like a small rise', () => {
     const rises = findPriceRises(
-      [change({ old_amount: 799, old_currency: 'INR', new_amount: 9.99, currency: 'USD' })],
-      [sub()],
+      [change({ old_amount: 5, old_currency: 'INR', new_amount: 9.99, currency: 'USD' })],
+      [sub({ amount: 9.99, currency: 'USD' })],
     );
 
     expect(rises).toEqual([]);
@@ -96,6 +96,16 @@ describe('findPriceRises', () => {
     expect(findPriceRises([edge], [sub({ amount: 1010 })])).toHaveLength(1);
   });
 
+  it('forgets a price that was typed wrong and put right', () => {
+    const typo = change({ id: 'typo', old_amount: 149, new_amount: 1990 });
+    const fixed = change({ id: 'fixed', old_amount: 1990, new_amount: 199 });
+    expect(findPriceRises([fixed, typo], [sub({ amount: 199 })])).toEqual([]);
+  });
+
+  it('forgets a price put right on the day it was added', () => {
+    expect(findPriceRises([change()], [sub({ created_at: '2026-07-29T06:00:00Z' })])).toEqual([]);
+  });
+
   it('drops a change whose subscription is gone', () => {
     expect(findPriceRises([change({ subscription_id: 'missing' })], [sub()])).toEqual([]);
   });
@@ -124,8 +134,8 @@ describe('findPriceRises', () => {
 
   it('sorts by annual impact, worst first', () => {
     const subs = [
-      sub({ id: 'small', billing_cycle: 'monthly' }),
-      sub({ id: 'big', billing_cycle: 'monthly' }),
+      sub({ id: 'small', amount: 110 }),
+      sub({ id: 'big', amount: 300 }),
     ];
     const changes = [
       change({ id: 'c-small', subscription_id: 'small', old_amount: 100, new_amount: 110 }),

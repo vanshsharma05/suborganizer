@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   addDaysISO,
+  dayOf,
   daysUntilISO,
   parseISODate,
   shiftISODate,
@@ -131,7 +132,7 @@ describe('daysUntilISO', () => {
     for (let hour = 0; hour < 24; hour++) {
       answers.add(daysUntilISO('2026-11-15', new Date(2026, 10, 1, hour, 30)));
     }
-    expect(answers.size).toBe(1);
+    expect([...answers]).toEqual([14]);
   });
 
   it('returns null when the date is missing or malformed', () => {
@@ -157,5 +158,15 @@ describe('startOfLocalDay', () => {
 describe('todayISO', () => {
   it('agrees with toISODate of now', () => {
     expect(todayISO()).toBe(toISODate(new Date()));
+  });
+});
+
+describe('dayOf', () => {
+  it('is the day it was here, not in London', () => {
+    const late = new Date(2026, 11, 30, 0, 20);
+    expect(dayOf(late.toISOString())).toBe('2026-12-30');
+  });
+  it('gives a plain day back as it is', () => {
+    expect(dayOf('2026-12-30')).toBe('2026-12-30');
   });
 });

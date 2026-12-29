@@ -6,9 +6,8 @@
 import { isAfter, subDays } from 'date-fns';
 import * as Notifications from 'expo-notifications';
 import type { Loan, Subscription } from './api';
-import { nextBill } from './cards';
 import { fmtMoney } from './currency';
-import { currentRenewal } from './cycles';
+import { advanceRenewal, currentRenewal } from './cycles';
 import { parseISODate, todayISO } from './dates';
 import { isRunning, paymentsLeft } from './instalments';
 import { openDebts, personKey } from './loans';
@@ -124,28 +123,35 @@ function chargeReminders(subs: readonly Subscription[], today: string, now: Date
       continue;
     }
 
-    const renews = parseISODate(currentRenewal(s.next_renewal, s.billing_cycle, today, s.anchor_day));
-    if (!renews) continue;
     const days = s.reminder_days_before ?? 3;
-    const remaining = paymentsLeft(s, today);
+    const morning = (on: string): Date | null => {
+      const day = parseISODate(on);
+      return day && at9am(subDays(day, days));
+    };
+    let on = currentRenewal(s.next_renewal, s.billing_cycle, today, s.anchor_day);
+    if (!morning(on)) continue;
+    // Already kept, or its reminder has gone: a later one is next to hear about.
+    while ((s.snoozed_until ?? '') > on || morning(on)! <= now) on = advanceRenewal(on, s.billing_cycle, s.anchor_day);
+    const remaining = paymentsLeft(s, on);
+    if (remaining === 0) continue;
     out.push({
       id: `${PREFIX}${s.id}`,
       url,
       title: `${s.name} takes ${cost} ${inDays(days)}`,
       body: remaining === null ? 'Keep it, or cancel before it goes out?'
         : remaining === 1 ? 'This is the last one.' : `${remaining - 1} more after this one.`,
-      at: at9am(subDays(renews, days)),
+      at: morning(on)!,
     });
   }
 
   return out;
 }
 
-/** Money due back, one for each person, in the currency it was given in. */
+/** Money due back, one for each person, in the currency it was given in. What is late already had its reminder. */
 function loanReminders(loans: readonly Loan[], today: string): Reminder[] {
   return (['lent', 'borrowed'] as const).flatMap((direction) =>
     [...new Set(loans.map((l) => l.currency))].flatMap((unit) =>
-      openDebts(loans.filter((l) => l.currency === unit), direction, today, (n) => n).flatMap((debt) => {
+      openDebts(loans.filter((l) => l.currency === unit && (l.due_on ?? today) >= today), direction, today, (n) => n).flatMap((debt) => {
         const due = parseISODate(debt.due);
         if (!due) return [];
         return LOAN_NOTICE_DAYS.map((days) => ({
@@ -160,10 +166,10 @@ function loanReminders(loans: readonly Loan[], today: string): Reminder[] {
       })));
 }
 
-/** Card bills with something still to pay. */
-function cardReminders(pockets: readonly Pocket[], currency: string): Reminder[] {
+/** The next bill of each card with something to pay on it. */
+function cardReminders(pockets: readonly Pocket[], currency: string, today: string): Reminder[] {
   return pockets.flatMap(({ method, bills }) => {
-    const bill = nextBill(bills);
+    const bill = bills.find((b) => b.left > 0 && (b.due ?? '') >= today);
     const day = parseISODate(bill?.due);
     if (!bill || !day) return [];
     const least = bill.min ? `, at least ${fmtMoney(bill.min, currency)}` : '';
@@ -180,7 +186,7 @@ function cardReminders(pockets: readonly Pocket[], currency: string): Reminder[]
 /** The soonest ones the phone has room for. */
 function remindersFor({ subs, loans, pockets, currency }: Reminded, now: Date): Reminder[] {
   const today = todayISO();
-  return [...chargeReminders(subs, today, now), ...loanReminders(loans, today), ...cardReminders(pockets, currency)]
+  return [...chargeReminders(subs, today, now), ...loanReminders(loans, today), ...cardReminders(pockets, currency, today)]
     .filter((r) => isAfter(r.at, now))
     .sort((a, b) => a.at.getTime() - b.at.getTime())
     .slice(0, MOST);

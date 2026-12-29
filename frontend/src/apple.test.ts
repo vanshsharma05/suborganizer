@@ -44,12 +44,12 @@ describe('isMachineAddress', () => {
   });
 
   /**
-   * "ada", "bob" and "face" are all valid hex. The length floor is the only
+   * "ada", "abe" and "face" are all valid hex. The length floor is the only
    * thing standing between a short real name and being called "there".
    */
   it('does not mistake a short name for hex', () => {
     expect(isMachineAddress('ada')).toBe(false);
-    expect(isMachineAddress('bob')).toBe(false);
+    expect(isMachineAddress('abe')).toBe(false);
     expect(isMachineAddress('face')).toBe(false);
   });
 
@@ -67,21 +67,12 @@ describe('isMachineAddress', () => {
 });
 
 describe('greetingName', () => {
-  it('prefers the name Apple gave us', () => {
-    expect(greetingName({
-      appleName: { givenName: 'Vansh', familyName: 'Sharma' },
-      storedName: 'vansh05',
-      email: 'vansh@icloud.com',
-    })).toBe('Vansh Sharma');
-  });
-
-  it('falls back to the stored profile name', () => {
-    expect(greetingName({ appleName: null, storedName: 'Vansh', email: 'v@icloud.com' }))
-      .toBe('Vansh');
+  it('uses the name on the profile', () => {
+    expect(greetingName({ storedName: 'Asha', email: 'a@icloud.com' })).toBe('Asha');
   });
 
   it('then to the local part of the address', () => {
-    expect(greetingName({ email: 'vansh@icloud.com' })).toBe('vansh');
+    expect(greetingName({ email: 'asha@icloud.com' })).toBe('asha');
   });
 
   /** The whole reason this module exists. */
@@ -96,7 +87,7 @@ describe('greetingName', () => {
 
   it('has something to say when it knows nothing', () => {
     expect(greetingName({})).toBe(FALLBACK_NAME);
-    expect(greetingName({ appleName: null, storedName: null, email: null })).toBe(FALLBACK_NAME);
+    expect(greetingName({ storedName: null, email: null })).toBe(FALLBACK_NAME);
   });
 });
 

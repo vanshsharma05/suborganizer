@@ -35,7 +35,7 @@ export function CategoryPicker({ value, onChange }: {
           testID={`category-${c.id}`}
         >
           <CategoryIcon category={c.id} size={42} />
-          <Text kind="small" tone={c.id === value ? 'onPanel' : 'soft'} center numberOfLines={1} maxFontSizeMultiplier={1.1}>
+          <Text kind="small" tone={c.id === value ? 'onPanel' : 'soft'} center fit maxFontSizeMultiplier={1.1}>
             {c.label}
           </Text>
         </Press>
@@ -48,9 +48,11 @@ export function CategoryPicker({ value, onChange }: {
 const canPay = ({ kind }: PaymentMethod): boolean => kind !== 'savings' && kind !== 'invested';
 
 /** The person's own ways of paying, and a way to add another. */
-export function MethodPicker({ value, onChange, any = false }: {
+export function MethodPicker({ value, onChange, onLeave, any = false }: {
   value: string | null;
   onChange: (next: string) => void;
+  /** Closes the panel it is on, before the wallet opens to add another. */
+  onLeave?: () => void;
   /** Offers savings and investments too, for money coming in. */
   any?: boolean;
 }) {
@@ -73,7 +75,16 @@ export function MethodPicker({ value, onChange, any = false }: {
           testID={`method-${m.label}`}
         />
       ))}
-      <Chip label="Add" icon="add" role="button" onPress={() => router.push('/wallet')} testID="method-add" />
+      <Chip
+        label="Add"
+        icon="add"
+        role="button"
+        onPress={() => {
+          onLeave?.();
+          router.push('/wallet');
+        }}
+        testID="method-add"
+      />
     </View>
   );
 }
@@ -121,7 +132,7 @@ export function PickRow({ icon, label, value, onPress, right, last, testID }: {
     <View style={[s.pick, !last && s.pickLine]}>
       <Ionicons name={icon} size={22} color={color.soft} />
       <Text kind="strong" style={s.fill} numberOfLines={2}>{label}</Text>
-      {value !== undefined && <Text kind="label" tone="soft" numberOfLines={1} style={s.value}>{value}</Text>}
+      {value !== undefined && <Text kind="label" tone="soft" numberOfLines={2} style={s.value}>{value}</Text>}
       {right ?? <Ionicons name="chevron-forward" size={18} color={color.faint} />}
     </View>
   );
@@ -143,5 +154,5 @@ const useStyles = themed((t) => ({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
   pick: { flexDirection: 'row', alignItems: 'center', gap: 14, minHeight: 60, paddingVertical: 10 },
   pickLine: { borderBottomWidth: 1, borderBottomColor: t.color.line },
-  value: { maxWidth: '52%' },
+  value: { maxWidth: '52%', textAlign: 'right' },
 }));

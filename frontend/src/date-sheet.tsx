@@ -35,17 +35,15 @@ export function DateSheet({ open, value, onClose, onPick, title, earliest, lates
 }) {
   return (
     <Sheet open={open} onClose={onClose} title={title}>
-      {open && (
-        <Month
-          value={value}
-          earliest={earliest}
-          latest={latest}
-          onPick={(iso) => {
-            onPick(iso);
-            onClose();
-          }}
-        />
-      )}
+      <Month
+        value={value}
+        earliest={earliest}
+        latest={latest}
+        onPick={(iso) => {
+          onPick(iso);
+          onClose();
+        }}
+      />
     </Sheet>
   );
 }

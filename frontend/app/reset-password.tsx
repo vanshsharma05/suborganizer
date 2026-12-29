@@ -53,7 +53,7 @@ export default function ResetPassword() {
         {link === 'expired' && (
           <Empty
             icon="time"
-            title="This link has expired"
+            title="This link did not work"
             body="Links work once, for an hour, on the phone that asked. Ask for a new one from the sign-in page."
             action="Go to sign in"
             onAction={() => router.replace('/')}

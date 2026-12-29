@@ -40,10 +40,10 @@ export default function Spends() {
 
   const { shown, sections, used } = useMemo(() => {
     // Searching looks through every month, because people rarely know which.
-    const pool = words
-      ? entries.filter((e) => monthOf(e.on) >= oldest && matches(e, words))
-      : entries.filter((e) => monthOf(e.on) === month);
-    const aside = leftOut.filter((e) => (words ? matches(e, words) : monthOf(e.on) === month));
+    const wanted = (e: Entry): boolean =>
+      words ? monthOf(e.on) >= oldest && matches(e, words) : monthOf(e.on) === month;
+    const pool = entries.filter(wanted);
+    const aside = leftOut.filter(wanted);
     const list = method === LEFT_OUT ? aside : method ? pool.filter((e) => e.method === method) : pool;
     return {
       shown: list,
@@ -94,7 +94,7 @@ export default function Spends() {
                 <BigAmount value={sum(shown)} currency={currency} width={width - GUTTER * 2 - 40} most={64} center />
               </Panel>
             )}
-            {(used.length > 1 || method) && (
+            {(used.length > 1 || used[0] === LEFT_OUT || method) && (
               <View style={s.chips}>
                 <Chip label="All" selected={method === null} onPress={() => setMethod(null)} />
                 {[...new Set(method ? [...used, method] : used)].map((m) => (
@@ -136,7 +136,7 @@ export default function Spends() {
           ) : (
             <Empty
               icon="wallet"
-              title={`Nothing in ${monthName(month, today)}`}
+              title={`Nothing ${method === LEFT_OUT ? 'left out ' : method ? `with ${method} ` : ''}in ${monthName(month, today)}`}
               body="Write down what you spend and it shows up here, day by day."
               action="Add a spend"
               onAction={() => router.push('/add')}

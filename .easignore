@@ -18,19 +18,27 @@ ios/
 
 # Local caches and build artefacts
 .expo/
-.metro-cache/
 dist/
 *.apk
 *.aab
-*.keystore
 
 # Secrets — build-time values come from eas.json env instead
 .env
-.env.*.local
+.env.*
+*credentials.json*
+*service-account*.json
+*serviceaccount*.json
+*play-verifier*.json
+suborganizer-[0-9]*.json
+*.jks
+*.keystore
+*.key
+*.p8
+*.p12
+*.pem
 
 # Repo housekeeping that has no bearing on the build
 .git/
-.github/
 docs/
 store-assets/
 *.log

@@ -3,10 +3,10 @@ import { useRouter } from 'expo-router';
 import React, { useMemo } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
-import { dayLabel } from '@/src/labels';
 import { Panel } from '@/src/glow';
+import { shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
-import { openDebts, personKey, type Debt } from '@/src/loans';
+import { openDebts, peopleIn, personKey, type Debt } from '@/src/loans';
 import { BigAmount, fitAmount, Press, Skeleton } from '@/src/motion';
 import { Text, type Tone } from '@/src/text';
 import { GUTTER, radius, themed, useTheme } from '@/src/theme';
@@ -15,11 +15,11 @@ import { whenLabel } from '@/src/upcoming';
 
 const total = (debts: readonly Debt[]): number => debts.reduce((n, d) => n + d.amount, 0);
 
-/** "Back by Fri 29 Jan", "3 days late" or "No date". */
-function dueText(debt: Debt, today: string): string {
+/** "By 29 Jan", "3 days late" or "No date set". */
+function dueText(debt: Debt): string {
   if (debt.due === null || debt.days === null) return 'No date set';
   if (debt.days <= 1) return whenLabel(debt.days);
-  return `By ${dayLabel(debt.due, today)}`;
+  return `By ${shortDay(debt.due)}`;
 }
 
 export default function People() {
@@ -32,15 +32,17 @@ export default function People() {
     const owing = openDebts(loans, 'lent', today, convert);
     const owed = openDebts(loans, 'borrowed', today, convert);
     const open = new Set([...owing, ...owed].map((d) => d.key));
-    const names = new Map(loans.map((l) => [personKey(l.person), l.person.trim()]));
-    return { lent: owing, borrowed: owed, settled: [...names].filter(([key]) => !open.has(key)) };
+    const settled = [...peopleIn(loans)].filter(([key]) => !open.has(key)).map(([key, name]) => (
+      { key, name, writtenOff: loans.some((l) => l.closed_on && personKey(l.person) === key) }
+    ));
+    return { lent: owing, borrowed: owed, settled };
   }, [loans, today, convert]);
 
   const late = lent.filter((d) => (d.days ?? 0) < 0).sort((a, b) => a.days! - b.days!);
   const give = () => router.push('/lend');
   const take = () => router.push({ pathname: '/lend', params: { direction: 'borrowed' } });
 
-  if (ready && loans.length === 0) return <Nobody onGive={give} onTake={take} />;
+  if (ready && loans.length === 0) return <Nobody onGive={give} onTake={take} onRefresh={refresh} />;
 
   return (
     <Screen
@@ -74,13 +76,13 @@ export default function People() {
             <>
               <SectionTitle title="Settled" />
               <Card style={s.list}>
-                {settled.map(([key, name], i) => (
+                {settled.map(({ key, name, writtenOff }, i) => (
                   <Row
                     key={key}
                     lead={<Avatar name={name} />}
                     title={name}
-                    detail="All paid back"
-                    detailTone="good"
+                    detail={writtenOff ? 'Nothing left to settle' : 'All paid back'}
+                    detailTone={writtenOff ? 'muted' : 'good'}
                     onPress={() => router.push({ pathname: '/person/[name]', params: { name: key } })}
                     last={i === settled.length - 1}
                   />
@@ -148,7 +150,7 @@ function Tile({ debt, order, flex, large = false }: { debt: Debt; order: number;
   const { color } = useTheme();
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const { money, today } = useLedger();
+  const { money } = useLedger();
   const late = (debt.days ?? 0) < 0;
 
   const [fill, ink]: [string, Tone] =
@@ -164,17 +166,17 @@ function Tile({ debt, order, flex, large = false }: { debt: Debt; order: number;
     <Animated.View entering={FadeInDown.delay(order * 45).duration(280)} style={{ flex }}>
       <Press
         onPress={() => router.push({ pathname: '/person/[name]', params: { name: debt.key } })}
-        label={`${debt.name}, ${amount}, ${dueText(debt, today)}`}
+        label={`${debt.name}, ${amount}, ${dueText(debt)}`}
         style={[s.tile, { backgroundColor: fill }]}
         testID={`person-${debt.key}`}
       >
         <View>
-          <Text kind="heading" tone={ink} style={dark} numberOfLines={1}>{debt.name}</Text>
-          <Text kind="label" tone={ink} style={[s.when, dark]} numberOfLines={2}>{dueText(debt, today)}</Text>
+          <Text kind="heading" tone={ink} style={dark} fit>{debt.name}</Text>
+          <Text kind="label" tone={ink} style={[s.when, dark]} fit>{dueText(debt)}</Text>
         </View>
         <Text
           tone={ink}
-          style={[s.amount, { fontSize: size, letterSpacing: size * -0.055 }, dark]}
+          style={[s.amount, { fontSize: size, lineHeight: size * 1.15, letterSpacing: size * -0.055 }, dark]}
           numberOfLines={1}
           maxFontSizeMultiplier={1}
         >
@@ -187,10 +189,10 @@ function Tile({ debt, order, flex, large = false }: { debt: Debt; order: number;
 
 // ---------------------------------------------------------------- nobody --
 
-function Nobody({ onGive, onTake }: { onGive: () => void; onTake: () => void }) {
+function Nobody({ onGive, onTake, onRefresh }: { onGive: () => void; onTake: () => void; onRefresh: () => Promise<void> }) {
   const s = useStyles();
   return (
-    <Screen tab>
+    <Screen tab onRefresh={onRefresh}>
       <Panel style={s.nobody}>
         <Text kind="title" tone="onPanel" accessibilityRole="header">Never ask “did you pay me back?” again</Text>
         <Text tone="onPanel">
@@ -216,7 +218,7 @@ const useStyles = themed((t) => ({
   tile: { flex: 1, height: '100%', justifyContent: 'space-between', padding: 18, borderRadius: radius.lg },
   when: { fontWeight: '500', marginTop: 2 },
   onViolet: { color: '#0F0E14' },
-  amount: { fontWeight: '800', lineHeight: 56 },
+  amount: { fontWeight: '800' },
   owe: { flexDirection: 'row', alignItems: 'baseline', marginTop: 28 },
   buttons: { flexDirection: 'row', gap: 10, marginTop: 20 },
   list: { paddingVertical: 4 },

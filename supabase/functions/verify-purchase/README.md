@@ -55,8 +55,7 @@ supabase secrets set GOOGLE_SERVICE_ACCOUNT_JSON="$(cat play-verifier.json)"
 ### 2. Apple
 
 Needs an **In-App Purchase** key, which is *not* the App Store Connect API key
-already at `C:\Users\vnshh\AppleKeys\AuthKey_CQ82WNPH8A.p8`. Different key type,
-different issuer id.
+that uploads the app. Different key type, different issuer id.
 
 1. **App Store Connect** → Users and Access → Integrations → **In-App Purchase**
    → generate. Downloads once.
@@ -89,8 +88,8 @@ one-time shape — it drops the old `product_id` check and adds `plan_id` and
 ## Wiring the app to it
 
 **Done.** `src/api.ts` exposes `verifySubscription(token, planId)` and
-`src/purchases.tsx` calls it on every launch where Play reports a live
-subscription, keyed on the purchase token so a renewal re-verifies.
+`src/purchases.tsx` calls it once on every launch where Play reports a live
+subscription, which is also how the date moves on after a renewal.
 
 What the client does with the answer, and why:
 
@@ -173,5 +172,5 @@ not work" is usually a verifier that only ever asked production.
   `verifyApple` follows Apple's documented shape without a sandbox to try it
   against. Run it there before Pro goes on sale on iPhone.
 - **Nothing reconciles.** There is no job that re-checks expired rows, so a user
-  who subscribes, lapses and never opens the app again leaves a row that reads as
-  entitled forever. Harmless while only the client gates; see the RTDN note.
+  who subscribes, renews and never opens the app again leaves a row that says it
+  ran out. Harmless while only the client gates; see the RTDN note.

@@ -84,9 +84,9 @@ export function lookAhead({ have, food, moves, today, until }: {
     Math.max(0, food.perDay - food.today) + food.perDay * (daysUntilISO(on, now) ?? 0);
 
   // Something on a card is paid with its bill. A repeating payment or salary
-  // dated today is in today's amount already.
+  // dated today is in today's amount already, unless it was only a maybe.
   const real = moves
-    .filter((m) => !(m.kind === 'charge' && m.card) && !((m.kind === 'charge' || m.kind === 'income') && m.on <= today))
+    .filter((m) => !(m.kind === 'charge' && m.card) && !((m.kind === 'charge' || m.kind === 'income') && isSure(m) && m.on <= today))
     .sort((a, b) => a.on.localeCompare(b.on) || b.amount - a.amount);
 
   const days: AheadDay[] = [];

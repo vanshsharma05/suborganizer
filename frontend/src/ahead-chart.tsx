@@ -88,7 +88,7 @@ export function AheadChart({ points, summary }: {
     <View>
       <View style={s.read} accessibilityLiveRegion="polite">
         <Text kind="label" tone="soft">{dayLabel(shown.on, today)}</Text>
-        <Text kind="title" tone={shown.left < 0 ? 'bad' : 'ink'} testID="ahead-left">{shown.left < 0 ? `Short ${money(Math.round(-shown.left))}` : money(Math.floor(shown.left))}</Text>
+        <Text kind="title" tone={shown.left < 0 ? 'bad' : 'ink'} testID="ahead-left">{shown.left < 0 ? `Short ${money(Math.ceil(-shown.left))}` : money(Math.floor(shown.left))}</Text>
       </View>
       <GestureDetector gesture={Gesture.Race(slide, tap)}>
         <View style={s.chart} onLayout={(e) => setWidth(e.nativeEvent.layout.width)} accessible accessibilityRole="image" accessibilityLabel={summary} testID="ahead-chart">

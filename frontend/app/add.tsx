@@ -20,10 +20,10 @@ import { Chip, Empty, Field, Header, IconButton, Toggle, useClose } from '@/src/
 import { useCheck } from '@/src/use-check';
 import { isCredit } from '@/src/wallet';
 
-/** Opens the right payment before the form exists, so it never starts blank. */
+/** Finds the payment before the form exists, so it never starts blank. */
 export default function Add() {
   const s = useStyles();
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, method } = useLocalSearchParams<{ id?: string; method?: string }>();
   const { expenses, ready } = useLedger();
   const close = useClose();
   const from = expenses.find((e) => e.id === id);
@@ -38,14 +38,14 @@ export default function Add() {
       </View>
     );
   }
-  // A reminder can open this before anything has loaded, so it starts again with the usual answers.
-  return <Form key={from?.id ?? `new-${ready}`} from={from} />;
+  // A link from outside the app can open this before anything has loaded, so it starts again with the usual answers.
+  return <Form key={from?.id ?? `new-${ready}`} from={from} paidWith={method} />;
 }
 
-function Form({ from }: { from?: Expense }) {
+function Form({ from, paidWith }: { from?: Expense; paidWith?: string }) {
   const s = useStyles();
   const close = useClose();
-  const { expenses, methods, currency, today, saveExpense, removeExpense, putBack } = useLedger();
+  const { expenses, methods, currency, today, convert, saveExpense, removeExpense, putBack } = useLedger();
   const { ask, done } = usePopup();
   const check = useCheck();
 
@@ -55,6 +55,7 @@ function Form({ from }: { from?: Expense }) {
   /** Once someone picks a category, their choice stops being replaced. */
   const [picked, setPicked] = useState(from !== undefined);
   const [method, setMethod] = useState<string | null>(() => {
+    if (paidWith) return paidWith;
     const label = methodLabel((from ?? expenses[0])?.payment_method);
     return label === NO_METHOD ? methods[0]?.label ?? null : label;
   });
@@ -97,10 +98,10 @@ function Form({ from }: { from?: Expense }) {
   const reuse = (e: Expense): void => {
     Keyboard.dismiss();
     setName(e.merchant);
-    setCategory(categoryOf(e.category).id);
+    if (!picked) setCategory(categoryOf(e.category).id);
     const label = methodLabel(e.payment_method);
     if (label !== NO_METHOD) setMethod(label);
-    if (!typed) setTyped(toTyped(e.amount));
+    if (!typed) setTyped(toTyped(convert(e.amount, e.currency)));
   };
 
   const merchant = name.trim() || categoryOf(category).label;
@@ -140,10 +141,14 @@ function Form({ from }: { from?: Expense }) {
       answers: [{
         label: 'Delete',
         onPress: () => {
+          setBusy(true);
           removeExpense(from.id).then(() => {
             done('Deleted', 'deleted', () => putBack('expenses', from.id));
             close();
-          }, (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
+          }, (e: unknown) => {
+            setProblem(e instanceof Error ? e.message : 'Could not delete that.');
+            setBusy(false);
+          });
         },
       }],
     });

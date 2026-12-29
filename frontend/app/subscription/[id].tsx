@@ -3,7 +3,7 @@ import { useLocalSearchParams } from 'expo-router';
 import React, { useMemo, useState } from 'react';
 import { Keyboard, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
-import type { Subscription } from '@/src/api';
+import type { Subscription, SubscriptionInput } from '@/src/api';
 import { CancelSheet } from '@/src/cancel-sheet';
 import { categoryOf, type CategoryId } from '@/src/categories';
 import { CURRENCIES, fmtMoney } from '@/src/currency';
@@ -25,7 +25,7 @@ import { Text } from '@/src/text';
 import { radius, themed, useTheme } from '@/src/theme';
 import {
   BrandIcon, Button, Card, Chip, Empty, Field, Header, IconButton, Notice, Screen, Segmented, Sheet,
-  Toggle, useClose,
+  Toggle, useClose, usePhoneBack,
 } from '@/src/ui';
 
 const CYCLES = [
@@ -128,7 +128,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
       currency: sub?.currency ?? own,
       cycle: (sub?.billing_cycle ?? 'monthly') as BillingCycle,
       category: categoryOf(sub?.category ?? start?.category).id as CategoryId,
-      next: sub?.next_renewal ?? today,
+      next: sub ? currentRenewal(sub.next_renewal, sub.billing_cycle, today, sub.anchor_day) : today,
       method: paid !== NO_METHOD ? paid : sub ? null : methods[0]?.label ?? null,
       remind: String(sub?.reminder_days_before ?? 3),
       trial: sub?.is_trial ? sub.trial_ends ?? null : null,
@@ -146,9 +146,12 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
-  const domain = sub?.domain ?? start?.domain ?? serviceNamed(form.name)?.domain ?? null;
+  const domain = serviceNamed(form.name)?.domain ?? sub?.domain ?? start?.domain ?? null;
   const changed = JSON.stringify(form) !== JSON.stringify(first);
   const monthly = monthlyEquivalent(form.amount, form.cycle);
+  /** Nothing has been taken for it yet. */
+  const onTrial = form.trial !== null && form.trial >= today;
+  const ready = form.name.trim() !== '' && form.amount > 0;
   const paid = useMemo(() => (sub ? chargesOf(sub, changes, today) : []), [sub, changes, today]);
 
   const close = (): void => {
@@ -161,6 +164,12 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
       answers: [{ label: 'Leave', onPress: leave }],
     });
   };
+
+  // The phone's own back button asks the same question.
+  usePhoneBack(() => {
+    close();
+    return true;
+  });
 
   /** Runs a change and leaves, or stays and says what went wrong. */
   const finish = async (work: () => Promise<void>, said = 'Saved', undo?: () => Promise<void>): Promise<void> => {
@@ -178,14 +187,14 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
 
   // Kept unless the date was changed: something billed on the 31st sits on
   // the 28th in February, and that must not become its new day.
-  const anchor = sub && form.next === sub.next_renewal ? sub.anchor_day ?? anchorDayOf(form.next) : anchorDayOf(form.next);
+  const anchor = sub && form.next === first.next ? sub.anchor_day ?? anchorDayOf(sub.next_renewal) : anchorDayOf(form.next);
   const sameEnd = form.left === first.left && form.next === first.next && form.cycle === first.cycle;
   const lastOn =
     form.left === null ? null
     : sub && sameEnd ? sub.last_on
     : lastPayment(currentRenewal(form.next, form.cycle, today, anchor), form.cycle, anchor, form.left);
 
-  const save = (): Promise<void> => finish(() => saveSub(sub?.id ?? null, {
+  const input: SubscriptionInput = {
     name: form.name.trim(),
     amount: form.amount,
     currency: form.currency,
@@ -204,7 +213,14 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
     trial_ends: form.trial,
     payment_method: form.method,
     for_work: form.forWork,
-  }));
+  };
+  const save = (): Promise<void> => finish(() => saveSub(sub?.id ?? null, input));
+  /** Anything else that was changed is saved with it. */
+  const setStatus = (status: Subscription['status']): Promise<void> => finish(async () => {
+    if (!sub) return;
+    if (changed) await saveSub(sub.id, input);
+    await setSubStatus(sub.id, status);
+  });
 
   const remove = (): void => {
     if (!sub) return;
@@ -233,7 +249,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
           label={sub ? 'Save' : 'Add subscription'}
           onPress={() => void save()}
           busy={busy}
-          disabled={form.name.trim() === '' || form.amount <= 0 || (sub !== undefined && !changed)}
+          disabled={!ready || (sub !== undefined && !changed)}
           testID="sub-save"
         />
       }
@@ -257,7 +273,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
         )}
         {paid.length > 0 && (
           <Text kind="small" tone="muted" center>
-            {fmtMoney(paid.reduce((n, p) => n + p.amount, 0), form.currency)} paid since you added it
+            {fmtMoney(paid.reduce((n, p) => n + p.amount, 0), first.currency)} paid since you added it
           </Text>
         )}
       </View>
@@ -272,7 +288,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
       <Card style={s.rows}>
         <PickRow
           icon="calendar-outline"
-          label={form.trial ? 'First payment' : 'Next payment'}
+          label={onTrial ? 'First payment' : 'Next payment'}
           value={fullDay(form.next)}
           onPress={() => setSheet('next')}
           testID="sub-next"
@@ -293,7 +309,7 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
               label="Free trial"
               onChange={(on) => {
                 const ends = shiftISODate(today, 14);
-                set(on ? { trial: ends, next: ends } : { trial: null });
+                set(on ? { trial: ends, next: ends } : { trial: null, next: first.next });
               }}
             />
           }
@@ -331,12 +347,12 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
           {sub.status === 'active' ? (
             <>
               {form.left === null
-                ? <Button label="Cancel this subscription" look="danger" onPress={() => setCancelling(true)} disabled={busy} testID="sub-cancel" />
-                : <Button label="I finished paying it" look="soft" onPress={() => void finish(() => setSubStatus(sub.id, 'cancelled'))} disabled={busy} testID="sub-finished" />}
-              <Button label="Pause it for now" look="plain" onPress={() => void finish(() => setSubStatus(sub.id, 'paused'))} disabled={busy} testID="sub-pause" />
+                ? <Button label="Cancel this subscription" look="danger" onPress={() => setCancelling(true)} disabled={busy || !ready} testID="sub-cancel" />
+                : <Button label="I finished paying it" look="soft" onPress={() => void setStatus('cancelled')} disabled={busy || !ready} testID="sub-finished" />}
+              <Button label="Pause it for now" look="plain" onPress={() => void setStatus('paused')} disabled={busy || !ready} testID="sub-pause" />
             </>
           ) : (
-            <Button label="I am paying for this again" look="soft" onPress={() => void finish(() => setSubStatus(sub.id, 'active'))} disabled={busy} testID="sub-resume" />
+            <Button label="I am paying for this again" look="soft" onPress={() => void setStatus('active')} disabled={busy || !ready} testID="sub-resume" />
           )}
         </View>
       )}
@@ -354,13 +370,13 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
         onClose={() => setSheet(null)}
       />
       <Sheet open={sheet === 'end'} onClose={() => setSheet(null)} title="How many payments are left?">
-        <Count value={form.left} onChange={(left) => set({ left })} />
+        <Count value={form.left} onChange={(change) => setForm((f) => ({ ...f, left: change(f.left) }))} />
         <Button label="Done" onPress={() => setSheet(null)} testID="count-done" />
       </Sheet>
       <DateSheet
         open={sheet === 'next'}
         value={form.next}
-        title={form.trial ? 'First payment' : 'Next payment'}
+        title={onTrial ? 'First payment' : 'Next payment'}
         onClose={() => setSheet(null)}
         onPick={(next) => set({ next })}
       />
@@ -375,9 +391,9 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
       <CancelSheet
         sub={cancelling && sub ? sub : null}
         onClose={() => setCancelling(false)}
-        onCancelled={(gone) => {
+        onCancelled={() => {
           setCancelling(false);
-          void finish(() => setSubStatus(gone.id, 'cancelled'));
+          void setStatus('cancelled');
         }}
       />
     </Screen>
@@ -387,10 +403,14 @@ function Form({ sub, start }: { sub?: Subscription; start?: Partial<Service> }) 
 const USUAL = [3, 6, 9, 12, 18, 24] as const;
 
 /** For a phone on EMI or a loan, which stops by itself. */
-function Count({ value, onChange }: { value: number | null; onChange: (next: number | null) => void }) {
+function Count({ value, onChange }: {
+  value: number | null;
+  /** Given a change to what is there by then, so fast taps all count. */
+  onChange: (change: (had: number | null) => number | null) => void;
+}) {
   const s = useStyles();
   const { color } = useTheme();
-  const step = (by: number): void => onChange(Math.min(MOST_LEFT, Math.max(1, (value ?? 0) + by)));
+  const step = (by: number): void => onChange((had) => Math.min(MOST_LEFT, Math.max(1, (had ?? 0) + by)));
   return (
     <>
       <View style={s.count}>
@@ -403,8 +423,8 @@ function Count({ value, onChange }: { value: number | null; onChange: (next: num
         </Press>
       </View>
       <View style={s.chips}>
-        <Chip label="It goes on" selected={value === null} onPress={() => onChange(null)} testID="count-never" />
-        {USUAL.map((n) => <Chip key={n} label={String(n)} selected={value === n} onPress={() => onChange(n)} testID={`count-${n}`} />)}
+        <Chip label="It goes on" selected={value === null} onPress={() => onChange(() => null)} testID="count-never" />
+        {USUAL.map((n) => <Chip key={n} label={String(n)} selected={value === n} onPress={() => onChange(() => n)} testID={`count-${n}`} />)}
       </View>
     </>
   );

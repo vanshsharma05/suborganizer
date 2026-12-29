@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { looksLikeEmail} from './validate';
+import { looksLikeEmail } from './validate';
 
 describe('looksLikeEmail', () => {
   it('accepts an ordinary address', () => {

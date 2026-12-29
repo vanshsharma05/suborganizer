@@ -1,26 +1,26 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
-import { useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import React, { useCallback, useMemo, useState } from 'react';
 import { RefreshControl, useWindowDimensions, View } from 'react-native';
 import Animated, {
   Extrapolation, interpolate, useAnimatedScrollHandler, useAnimatedStyle,
   useSharedValue, ZoomIn,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { isSure, type Ahead } from '@/src/ahead';
 import type { Subscription } from '@/src/api';
 import { useAuth } from '@/src/auth-context';
 import { budgetPosition, WHOLE_MONTH } from '@/src/budget';
 import { CancelSheet } from '@/src/cancel-sheet';
 import { monthFlow, type Move, type MonthFlow } from '@/src/cash-flow';
 import { MiniBars } from '@/src/charts';
-import { shiftISODate } from '@/src/dates';
-import { isSure, type Ahead } from '@/src/ahead';
 import { walletDoubts, type Doubt } from '@/src/checks';
+import { shiftISODate } from '@/src/dates';
 import { EntryRow } from '@/src/entry-row';
 import { isWelcomed, markWelcomed } from '@/src/first-run';
 import { Dawn } from '@/src/glow';
 import { arrivals } from '@/src/income';
-import { dayLabel, monthName, ordinal, shortDay } from '@/src/labels';
+import { dayWords, monthName, onDay, ordinal, shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { openDebts } from '@/src/loans';
 import { firstDay, lastDay, monthOf, monthsEnding, monthTotals } from '@/src/month';
@@ -34,6 +34,7 @@ import { Avatar, BrandIcon, Button, Card, Notice, SectionTitle, Sheet, useNavSpa
 import { needsAnswer, whenLabel, type Charge } from '@/src/upcoming';
 import { DAYS_AHEAD, useAhead } from '@/src/use-ahead';
 import { useSavings } from '@/src/use-savings';
+import { ownOnly, worth } from '@/src/wallet';
 
 const SHOWN_MOVES = 4;
 const SHOWN_CARDS = 4;
@@ -44,21 +45,29 @@ export default function Home() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const { user } = useAuth();
-  const ledger = useLedger();
-  const { entries, subs, budgets, loans, earnings, ready, error, today, convert, currency, refresh, pockets } = ledger;
+  const {
+    entries, subs, budgets, loans, earnings, methods, pockets, ready, error, today, convert, money, currency, refresh,
+  } = useLedger();
   const { moves, ahead, known } = useAhead();
   const pull = usePull(refresh);
   const navSpace = useNavSpace();
   const [explained, setExplained] = useState(false);
 
   const flow = useMemo(
-    () => monthFlow({ entries, subs, incomes: earnings, loans, today, convert }),
-    [entries, subs, earnings, loans, today, convert],
+    () => monthFlow({ entries, subs: ownOnly(subs, methods), incomes: earnings, loans, today, convert }),
+    [entries, subs, methods, earnings, loans, today, convert],
   );
   const budget = budgets.find((b) => b.category === WHOLE_MONTH);
   const main = headline({
     flow, ahead: known ? ahead : null, limit: budget ? convert(budget.amount, budget.currency) : 0, earns: earnings.length > 0, today,
   });
+
+  const heading =
+    main.basis === 'none' ? `Spent in ${monthName(monthOf(today), today)}`
+    : main.amount < 0 ? 'You are short by'
+    : main.basis === 'free' ? 'Free to spend today'
+    : 'Left to spend';
+  const shown = main.basis === 'none' ? main.amount : main.amount < 0 ? Math.ceil(-main.amount) : Math.floor(main.amount);
 
   const [doubt] = useMemo(() => walletDoubts(pockets), [pockets]);
   const asking = useMemo(() => needsAnswer(subs, today), [subs, today]);
@@ -99,13 +108,9 @@ export default function Home() {
             </Press>
           </View>
           <Animated.View style={sink}>
-            <Press onPress={() => setExplained(true)} scale={0.985} label="How this is worked out" testID="home-left">
-              <Text kind="strong" tone="onPanel" center>
-                {main.basis === 'none' ? `Spent in ${monthName(monthOf(today), today)}`
-                  : main.amount < 0 ? 'You are short by'
-                  : main.basis === 'free' ? 'Free to spend today' : 'Left to spend'}
-              </Text>
-              <BigAmount value={main.basis === 'none' ? main.amount : Math.floor(Math.abs(main.amount))} currency={currency} width={width - GUTTER * 2} center style={s.big} />
+            <Press onPress={() => setExplained(true)} scale={0.985} label={`${heading} ${money(shown)}. How this is worked out`} testID="home-left">
+              <Text kind="strong" tone="onPanel" center>{heading}</Text>
+              <BigAmount value={shown} currency={currency} width={width - GUTTER * 2} center style={s.big} />
             </Press>
           </Animated.View>
         </View>
@@ -191,15 +196,15 @@ function Pill({ main, onPress }: { main: Headline; onPress: () => void }) {
   const { money, about, today } = useLedger();
   const short = main.basis !== 'none' && main.amount < 0;
   const text =
-    main.basis === 'none' ? 'Say what you have to see what is free'
-    : short && main.basis === 'free' ? `By ${dayLabel(main.until, today).replace(/^To/, 'to')}. See why`
+    main.basis === 'none' ? 'See what is free to spend'
+    : short && main.basis === 'free' ? `By ${dayWords(main.until, today)}. See why`
     : short ? `${money(-main.amount)} ${main.basis === 'budget' ? 'over your budget' : 'more out than in'}`
     : main.basis === 'free' ? `${about(main.perDay)} a day till ${shortDay(main.until)}`
     : `${about(main.perDay)} a day till the ${ordinal(main.until)}`;
   return (
     <Animated.View entering={ZoomIn.springify().damping(18).stiffness(220).delay(260)} style={s.pillWrap}>
       <Press onPress={onPress} style={[s.pill, short && s.pillBad]} testID="home-pill">
-        <Text kind="label" tone="onNight" numberOfLines={1}>{text}</Text>
+        <Text kind="label" tone="onNight" fit>{text}</Text>
       </Press>
     </Animated.View>
   );
@@ -250,7 +255,7 @@ function Explained({ open, onClose, flow, ahead, main }: {
         {lines.map(([label, amount]) => (
           <View key={label} style={s.lineRow}>
             <Text style={s.fill}>{label}</Text>
-            <Text kind="strong" tabular>{amount < 0 ? '−' : ''}{money(Math.abs(amount))}</Text>
+            <Text kind="strong" tabular>{money(amount)}</Text>
           </View>
         ))}
         {main.basis !== 'none' && (
@@ -277,9 +282,11 @@ function Explained({ open, onClose, flow, ahead, main }: {
 function WalletCard() {
   const router = useRouter();
   const { width } = useWindowDimensions();
-  const { pockets } = useLedger();
+  const { pockets, money } = useLedger();
+  const { have, owe } = worth(pockets);
+  const label = `Your wallet. You have ${money(have)}${owe > 0 ? `, and ${money(owe)} to pay on cards` : ''}`;
   return (
-    <Press onPress={() => router.push('/wallet')} scale={0.985} label="Your wallet" testID="home-wallet">
+    <Press onPress={() => router.push('/wallet')} scale={0.985} label={label} testID="home-wallet">
       <Pouch all={pockets} width={width - GUTTER * 2} most={SHOWN_CARDS} />
     </Press>
   );
@@ -310,36 +317,36 @@ function Tiles() {
 
   return (
     <View style={[s.pair, s.tiles]}>
-        <Press
-          onPress={() => (debts.length > 0 ? router.navigate('/people') : router.push('/lend'))}
-          style={s.tile}
-          testID="home-friends"
-        >
-          <Text kind="strong">{debts.length === 0 ? 'Lent to a friend?' : lent.length > 0 ? 'They owe you' : 'You owe friends'}</Text>
-          {debts.length > 0 ? (
-            <View style={s.faces}>
-              {debts.slice(0, 3).map((d, i) => (
-                <View key={d.key} style={[s.face, i > 0 && s.faceOver]}><Avatar name={d.name} size={42} /></View>
-              ))}
-            </View>
-          ) : <View style={s.round}><Ionicons name="people" size={22} color={color.accent} /></View>}
-          {debts.length > 0
-            ? <Text kind="title" numberOfLines={1} style={fit(money(owed))}>{money(owed)}</Text>
-            : <Text kind="small" tone="muted">Write it down and we will remind you</Text>}
-        </Press>
-        <Press
-          onPress={() => router.push(earnings.length > 0 ? '/money-in' : '/income')}
-          style={s.tile}
-          testID="home-income"
-        >
-          <Text kind="strong">{earnings.length > 0 ? 'Money came in' : 'Get a salary?'}</Text>
-          {earnings.length > 0
-            ? <MiniBars amounts={months} />
-            : <View style={s.round}><Ionicons name="arrow-down" size={22} color={color.accent} /></View>}
-          {earnings.length > 0
-            ? <Text kind="title" numberOfLines={1} style={fit(came)}>{came}</Text>
-            : <Text kind="small" tone="muted">Add it once and it repeats by itself</Text>}
-        </Press>
+      <Press
+        onPress={() => (debts.length > 0 ? router.navigate('/people') : router.push('/lend'))}
+        style={s.tile}
+        testID="home-friends"
+      >
+        <Text kind="strong">{debts.length === 0 ? 'Lent to a friend?' : lent.length > 0 ? 'They owe you' : 'You owe friends'}</Text>
+        {debts.length > 0 ? (
+          <View style={s.faces}>
+            {debts.slice(0, 3).map((d, i) => (
+              <View key={d.key} style={[s.face, i > 0 && s.faceOver]}><Avatar name={d.name} size={42} /></View>
+            ))}
+          </View>
+        ) : <View style={s.round}><Ionicons name="people" size={22} color={color.accent} /></View>}
+        {debts.length > 0
+          ? <Text kind="title" numberOfLines={1} maxFontSizeMultiplier={1} style={fit(money(owed))}>{money(owed)}</Text>
+          : <Text kind="small" tone="muted">Write it down and we will remind you</Text>}
+      </Press>
+      <Press
+        onPress={() => router.push(earnings.length > 0 ? '/money-in' : '/income')}
+        style={s.tile}
+        testID="home-income"
+      >
+        <Text kind="strong">{earnings.length > 0 ? 'Money came in' : 'Get a salary?'}</Text>
+        {earnings.length > 0
+          ? <MiniBars amounts={months} />
+          : <View style={s.round}><Ionicons name="arrow-down" size={22} color={color.accent} /></View>}
+        {earnings.length > 0
+          ? <Text kind="title" numberOfLines={1} maxFontSizeMultiplier={1} style={fit(came)}>{came}</Text>
+          : <Text kind="small" tone="muted">Add it once and it repeats by itself</Text>}
+      </Press>
     </View>
   );
 }
@@ -362,7 +369,7 @@ function Next({ moves, ahead }: { moves: readonly Move[]; ahead: Ahead | null })
       {short && (
         <Press onPress={() => router.push('/ahead')} scale={0.98} style={s.short} testID="home-short">
           <Ionicons name="alert-circle" size={22} color={color.bad} />
-          <Text kind="label" tone="bad" style={s.fill}>{money(Math.round(-short.sure))} short on {dayLabel(short.on, today)}</Text>
+          <Text kind="label" tone="bad" style={s.fill}>{money(Math.ceil(-short.sure))} short {onDay(short.on, today)}</Text>
           <Ionicons name="chevron-forward" size={18} color={color.bad} />
         </Press>
       )}
@@ -423,12 +430,12 @@ function DoubtCard({ doubt }: { doubt: Doubt }) {
 function Question({ charge, more }: { charge: Charge; more: number }) {
   const s = useStyles();
   const { keepSub, snoozeSub, setSubStatus, money, convert } = useLedger();
-  const [busy, setBusy] = useState<'keep' | 'later' | null>(null);
+  const [busy, setBusy] = useState<'keep' | 'later' | 'cancel' | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState<Subscription | null>(null);
   const { sub, days } = charge;
 
-  const run = async (what: typeof busy, work: () => Promise<void>): Promise<void> => {
+  const run = async (what: NonNullable<typeof busy>, work: () => Promise<void>): Promise<void> => {
     setBusy(what);
     setProblem(null);
     try {
@@ -453,16 +460,16 @@ function Question({ charge, more }: { charge: Charge; more: number }) {
       </View>
       {problem && <Notice text={problem} />}
       <View style={s.answers}>
-        <Button label="Keep" look="soft" onPress={() => void run('keep', () => keepSub(sub))} busy={busy === 'keep'} style={s.fill} testID="ask-keep" />
-        <Button label="Cancel" look="danger" onPress={() => setCancelling(sub)} style={s.fill} testID="ask-cancel" />
-        <Button label="Later" look="plain" onPress={() => void run('later', () => snoozeSub(sub.id, 1))} busy={busy === 'later'} testID="ask-later" />
+        <Button label="Keep" look="soft" onPress={() => void run('keep', () => keepSub(sub))} busy={busy === 'keep'} disabled={busy !== null} style={s.fill} testID="ask-keep" />
+        <Button label="Cancel" look="danger" onPress={() => setCancelling(sub)} busy={busy === 'cancel'} disabled={busy !== null} style={s.fill} testID="ask-cancel" />
+        <Button label="Later" look="plain" onPress={() => void run('later', () => snoozeSub(sub.id, 1))} busy={busy === 'later'} disabled={busy !== null} testID="ask-later" />
       </View>
       <CancelSheet
         sub={cancelling}
         onClose={() => setCancelling(null)}
         onCancelled={(gone) => {
           setCancelling(null);
-          void run(null, () => setSubStatus(gone.id, 'cancelled'));
+          void run('cancel', () => setSubStatus(gone.id, 'cancelled'));
         }}
       />
     </Card>
@@ -506,9 +513,10 @@ function ReminderOffer() {
   const { subs, loans, pockets, currency } = useLedger();
   const [offered, setOffered] = useState(false);
 
-  useEffect(() => {
+  // It may have been answered on another screen.
+  useFocusEffect(useCallback(() => {
     void getNotifPermission().then((p) => setOffered(p === 'askable'));
-  }, []);
+  }, []));
 
   if (!offered || !(loans.some((l) => l.due_on) || subs.some((x) => x.status === 'active') || pockets.some((p) => p.due))) return null;
   return (
@@ -548,9 +556,10 @@ function SetUp({ known }: { known: boolean }) {
   const missing = steps.filter((x) => !x.ready).length;
   const nothing = missing === steps.length;
 
-  useEffect(() => {
+  // Read again on return: the questions may have been skipped meanwhile.
+  useFocusEffect(useCallback(() => {
     void isWelcomed().then(setHidden);
-  }, []);
+  }, []));
 
   if (missing === 0 || (hidden && !nothing)) return null;
   return (
@@ -616,7 +625,7 @@ const useStyles = themed((t) => ({
   band: { paddingHorizontal: GUTTER - 4, paddingBottom: 16, gap: 14, minHeight: 100 },
   pillWrap: { alignItems: 'center', marginTop: -23 },
   pill: {
-    height: 46, justifyContent: 'center', paddingHorizontal: 18, borderRadius: 23, borderWidth: 4,
+    height: 46, maxWidth: '100%', justifyContent: 'center', paddingHorizontal: 18, borderRadius: 23, borderWidth: 4,
     borderColor: t.color.night, backgroundColor: t.color.goodFill,
   },
   pillBad: { backgroundColor: t.color.badFill },
@@ -633,7 +642,7 @@ const useStyles = themed((t) => ({
     borderRadius: radius.md, backgroundColor: t.color.badTint,
   },
   tile: {
-    flex: 1, height: 162, justifyContent: 'space-between', padding: 16, borderRadius: radius.lg,
+    flex: 1, minHeight: 162, gap: 10, justifyContent: 'space-between', padding: 16, borderRadius: radius.lg,
     backgroundColor: t.color.card,
   },
   faces: { flexDirection: 'row' },

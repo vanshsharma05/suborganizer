@@ -1,19 +1,19 @@
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useLocalSearchParams } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
 import React, { useMemo, useState } from 'react';
 import { Keyboard, KeyboardAvoidingView, ScrollView, TextInput, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeIn, LinearTransition } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Loan } from '@/src/api';
+import { fmtMoney } from '@/src/currency';
 import { advanceRenewal } from '@/src/cycles';
 import { shiftISODate } from '@/src/dates';
 import { DateSheet } from '@/src/date-sheet';
 import { Dawn } from '@/src/glow';
 import { amountText, Keypad, toTyped } from '@/src/keypad';
-import { dayLabel, longDay } from '@/src/labels';
+import { longDay, onDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
-import { personKey } from '@/src/loans';
+import { peopleIn, personKey } from '@/src/loans';
 import { Press } from '@/src/motion';
 import { getNotifPermission, requestNotifPermission } from '@/src/notifications';
 import { methodLabel, NO_METHOD } from '@/src/payment-methods';
@@ -85,7 +85,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
 
   /** Friends written down before, most recent first. */
   const friends = useMemo(
-    () => [...new Map([...loans].reverse().map((l) => [personKey(l.person), l.person.trim()])).values()].reverse().slice(0, 6),
+    () => [...peopleIn(loans).values()].slice(0, 6),
     [loans],
   );
 
@@ -121,7 +121,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
   const remove = (): void => {
     if (!from) return;
     ask({
-      title: `Delete ${amountText(typed, unit)}?`,
+      title: `Delete ${fmtMoney(from.amount, unit)}?`,
       body: 'It disappears along with anything already paid back.',
       icon: 'trash',
       danger: true,
@@ -129,10 +129,14 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
       answers: [{
         label: 'Delete',
         onPress: () => {
+          setBusy(true);
           removeLoan(from.id).then(() => {
             done('Deleted', 'deleted', () => putBack('loans', from.id));
             close();
-          }, (e: unknown) => setProblem(e instanceof Error ? e.message : 'Could not delete that.'));
+          }, (e: unknown) => {
+            setProblem(e instanceof Error ? e.message : 'Could not delete that.');
+            setBusy(false);
+          });
         },
       }],
     });
@@ -164,11 +168,11 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
   const who = blank('who', name.trim(), 'Who');
   const much = blank('amount', amount > 0 ? amountText(typed, unit) : '', 'how much');
   const how = <>{word(cash ? 'in' : 'by')}{blank('how', method ?? '', 'cash')}</>;
+  const by = due ? ' by' : '';
   const when = blank('when', due ? longDay(due, today) : 'any day', 'when');
 
   return (
     <View style={s.page}>
-      <StatusBar style="auto" />
       <Dawn style={s.dawn} />
       <Header
         title={from ? 'Change it' : lent ? 'I lent money' : 'I borrowed money'}
@@ -180,8 +184,8 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
           {problem && <Notice text={problem} />}
           <View style={s.sentence}>
             {lent
-              ? <>{who}{word('took')}{much}{how}{word('and gives it back by')}{when}</>
-              : <>{word('I took')}{much}{word('from')}{who}{how}{word('and give it back by')}{when}</>}
+              ? <>{who}{word('took')}{much}{how}{word(`and gives it back${by}`)}{when}</>
+              : <>{word('I took')}{much}{word('from')}{who}{how}{word(`and give it back${by}`)}{when}</>}
           </View>
         </ScrollView>
 
@@ -218,7 +222,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
                 />
               </>
             )}
-            {step === 'amount' && <Keypad value={typed} onChange={setTyped} night />}
+            {step === 'amount' && <Keypad onType={setTyped} night />}
             {step === 'how' && (
               <>
                 <Text kind="heading" tone="onNight">How was it paid?</Text>
@@ -241,7 +245,7 @@ function Form({ from, direction, person }: { from?: Loan; direction: Loan['direc
                 </View>
                 <Press onPress={() => setChoosing('given')} style={s.note} testID="lend-given">
                   <Ionicons name="calendar-outline" size={20} color={color.nightMuted} />
-                  <Text tone="nightMuted" style={s.fill}>Given {dayLabel(given, today).toLowerCase() === 'today' ? 'today' : `on ${dayLabel(given, today)}`}</Text>
+                  <Text tone="nightMuted" style={s.fill}>Given {onDay(given, today)}</Text>
                   <Text kind="label" tone="onNight" style={s.link}>Change</Text>
                 </Press>
               </>
@@ -305,11 +309,17 @@ function DueOptions({ given, due, onPick, onChoose }: {
   );
 }
 
-/** Pills for the dark panel. */
+/** Pills for the dark panel, which scroll when there are many. */
 function Options({ options, onPick }: { options: readonly { label: string; on: boolean }[]; onPick: (label: string) => void }) {
   const s = useStyles();
   return (
-    <View style={s.options} accessibilityRole="radiogroup">
+    <ScrollView
+      style={s.offered}
+      contentContainerStyle={s.options}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+      accessibilityRole="radiogroup"
+    >
       {options.map(({ label, on }) => (
         <Press
           key={label}
@@ -323,7 +333,7 @@ function Options({ options, onPick }: { options: readonly { label: string; on: b
           <Text kind="strong" tone="onNight" style={on && s.optionText} numberOfLines={1}>{label}</Text>
         </Press>
       ))}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -355,6 +365,7 @@ const useStyles = themed((t) => ({
     height: 58, paddingHorizontal: 18, borderRadius: radius.md, backgroundColor: t.color.nightRaised,
     color: t.color.onNight, fontFamily: FONT, fontSize: 19, fontWeight: '600',
   },
+  offered: { flexGrow: 0, flexShrink: 1 },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   option: {
     minHeight: 48, justifyContent: 'center', paddingHorizontal: 18, borderRadius: radius.pill,

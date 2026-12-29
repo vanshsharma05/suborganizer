@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { listHistory, type Change } from '@/src/api';
 import { fmtMoney } from '@/src/currency';
-import { toISODate } from '@/src/dates';
+import { dayOf } from '@/src/dates';
 import { describeChange } from '@/src/history';
 import { dayLabel } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
@@ -16,7 +16,7 @@ import { Card, CategoryIcon, Empty, Header, Notice, Row, Screen, SectionTitle } 
 function byDay(changes: readonly Change[]): [string, Change[]][] {
   const days = new Map<string, Change[]>();
   for (const c of changes) {
-    const day = toISODate(new Date(c.at));
+    const day = dayOf(c.at);
     days.set(day, [...(days.get(day) ?? []), c]);
   }
   return [...days];
@@ -25,7 +25,7 @@ function byDay(changes: readonly Change[]): [string, Change[]][] {
 /** Everything changed or deleted lately, each with a way back. */
 export default function History() {
   const s = useStyles();
-  const { today, undoChange } = useLedger();
+  const { today, currency, loans, undoChange } = useLedger();
   const { done } = usePopup();
   const [changes, setChanges] = useState<Change[] | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -59,7 +59,7 @@ export default function History() {
 
   return (
     <Screen header={<Header title="Changes" />} onRefresh={load}>
-      {problem && <Notice text={problem} action="Try again" onAction={() => void load()} />}
+      {problem && <Notice text={problem} action={changes === null ? 'Try again' : undefined} onAction={() => void load()} />}
       {changes === null && !problem && <View style={s.loading}><Skeleton height={76} /><Skeleton height={76} /><Skeleton height={76} /></View>}
       {changes?.length === 0 && (
         <Empty icon="time" title="No changes yet" body="When you change or delete something, it is kept here for 90 days so you can put it back." />
@@ -69,7 +69,9 @@ export default function History() {
           <SectionTitle title={dayLabel(day, today)} />
           <Card style={s.list}>
             {list.map((change, i) => {
-              const { title, detail, icon, canUndo } = describeChange(change, fmtMoney);
+              // Money given back is in the currency of its loan.
+              const own = loans.find((l) => l.id === change.before.loan_id)?.currency ?? currency;
+              const { title, detail, icon, canUndo } = describeChange(change, fmtMoney, own);
               return (
                 <Row
                   key={change.id}

@@ -27,7 +27,8 @@ const EXPENSE = all<ExpenseInput>({
   excluded: true, posted_on: true, message_id: true, notes: true,
 });
 const INCOME = all<IncomeInput>({
-  name: true, amount: true, currency: true, starts_on: true, repeats: true, ended_on: true, sure: true, excluded: true, payment_method: true,
+  name: true, amount: true, currency: true, starts_on: true, anchor_day: true, repeats: true, ended_on: true, sure: true,
+  excluded: true, payment_method: true,
 });
 const LOAN = all<LoanInput>({
   person: true, direction: true, amount: true, currency: true, given_on: true, due_on: true, note: true, closed_on: true, payment_method: true,

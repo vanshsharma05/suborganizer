@@ -44,10 +44,6 @@ export default function RootLayout() {
   );
 }
 
-/**
- * Off-screen tabs are not frozen. A frozen screen misses changes to shared
- * data, so Home came back showing a total from before the last payment.
- */
 function Screens() {
   const { user, loading } = useAuth();
   const { dark, color } = useTheme();
@@ -75,7 +71,7 @@ function Screens() {
             <Stack.Screen name="move" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="quick" options={{ animation: 'slide_from_bottom' }} />
             <Stack.Screen name="split" options={{ animation: 'slide_from_bottom' }} />
-            <Stack.Screen name="subscription/[id]" options={{ animation: 'slide_from_bottom' }} />
+            <Stack.Screen name="subscription/[id]" options={{ animation: 'slide_from_bottom', gestureEnabled: false }} />
             <Stack.Screen name="savings" />
             <Stack.Screen name="budgets" />
             <Stack.Screen name="spends" />

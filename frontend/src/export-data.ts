@@ -12,12 +12,12 @@ import { METHOD_KINDS, methodLabel } from './payment-methods';
 import { isCredit, type Pocket } from './wallet';
 
 /**
- * A quoted cell. One starting with `=`, `+`, `-` or `@` would run as a formula
- * in a spreadsheet, so those get a leading quote mark, which stays invisible.
+ * A quoted cell. Words starting with `=`, `+`, `-` or `@` would run as a formula
+ * in a spreadsheet, so those get a quote mark in front. A number stays a number.
  */
 function cell(value: string | number): string {
   const text = String(value);
-  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  const safe = /^[=+\-@\t\r]/.test(text) && !/^-?\d+(?:\.\d+)?$/.test(text) ? `'${text}` : text;
   return `"${safe.replace(/"/g, '""')}"`;
 }
 

@@ -125,9 +125,13 @@ export function cardBills({ card, since, owed, moves, later, today }: {
   }
 
   // Bills settled long ago are history. The last one made stays, to show it is paid.
-  const made = bills.filter((b) => b.closes! <= today);
-  return bills.filter((b) => b.left > 0 || b.status === 'unbilled' || (b === made[made.length - 1] && b.total > 0));
+  const made = lastMade(bills, today);
+  return bills.filter((b) => b.left > 0 || b.status === 'unbilled' || (b === made && b.total > 0));
 }
+
+/** The one the bank made most recently. */
+export const lastMade = (bills: readonly Bill[], today: string): Bill | null =>
+  [...bills].reverse().find((b) => b.closes !== null && b.closes <= today) ?? null;
 
 /** What has to be paid next, or null when nothing is owed. */
 export const nextBill = (bills: readonly Bill[]): Bill | null =>

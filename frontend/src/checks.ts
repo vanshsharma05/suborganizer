@@ -6,8 +6,7 @@
 import type { Expense, Income, Loan, Transfer } from './api';
 import type { Bill } from './cards';
 import { openDebts, personKey } from './loans';
-import type { Draft } from './understand';
-import { sameName } from './understand';
+import { sameName, type Draft } from './understand';
 import { holdsMoney, isCredit, type Pocket } from './wallet';
 
 type Convert = (amount: number, currency: string | undefined) => number;

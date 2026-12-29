@@ -53,7 +53,7 @@ function book() {
   const sums = () => {
     const all = wallet();
     const until = '2027-01-29';
-    const moves = nextMoves({ subs: [], incomes, loans, pockets: all, today: TODAY, until, convert: same });
+    const moves = nextMoves({ entries: [], subs: [], incomes, loans, pockets: all, today: TODAY, until, convert: same });
     const { have, owe } = worth(all);
     return {
       have, owe, theyOwe: total('lent'), iOwe: total('borrowed'),

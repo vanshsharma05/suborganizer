@@ -39,7 +39,7 @@ const GUIDES: Record<string, CancelGuide> = {
   'google.com': {
     url: 'https://one.google.com/settings',
     steps:
-      'For Google One and Drive storage. Other Google subscriptions live under Play — see below.',
+      'For Google One and Drive storage. Anything else from Google is stopped in the Play Store, under Payments & subscriptions.',
   },
   'amazon.in': {
     url: 'https://www.amazon.in/gp/primecentral',
@@ -118,7 +118,7 @@ const GUIDES: Record<string, CancelGuide> = {
   'audible.com': {
     steps: 'Account details → Cancel membership. Books you own stay yours.',
   },
-  'swiggy.in': {
+  'swiggy.com': {
     steps: 'Swiggy app → Account → Swiggy One → Manage → Cancel. In-app only.',
   },
   'zomato.com': {
@@ -144,8 +144,14 @@ function fallbackFor(os: string): CancelGuide {
   };
 }
 
+/** Sold by Amazon, but not on the page that ends Prime. */
+const KINDLE: CancelGuide = {
+  steps: 'Amazon → Account & Lists → Memberships & subscriptions → Kindle Unlimited → Cancel. You can read until the end of the paid period.',
+};
+
 /** How to cancel this. Always has an answer, even for a company we do not know. */
-export function cancelGuideFor(sub: Pick<Subscription, 'domain'>, os: string): CancelGuide {
+export function cancelGuideFor(sub: Pick<Subscription, 'domain' | 'name'>, os: string): CancelGuide {
+  if (/kindle/i.test(sub.name)) return KINDLE;
   const domain = (sub.domain ?? '').trim().toLowerCase();
   // "billing.netflix.com" is still Netflix.
   const known = Object.keys(GUIDES).find((d) => domain === d || domain.endsWith(`.${d}`));

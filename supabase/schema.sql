@@ -11,8 +11,7 @@
 
 
 -- ---------------------------------------------------------------- profiles --
--- One row per user, created automatically on signup by the trigger at the
--- bottom of this file. Holds the fields Supabase's own auth.users table does
+-- One row per user, created automatically on signup by handle_new_user below. Holds the fields Supabase's own auth.users table does
 -- not: plan status and the user's preferred display currency.
 
 create table if not exists public.profiles (
@@ -52,8 +51,7 @@ create policy "profiles: update own"
 --
 --     PATCH /rest/v1/profiles?id=eq.<their own uid>   {"is_pro": true}
 --
--- and purchases.tsx reads `pro = isProFor(owned) || Boolean(user?.is_pro)`,
--- so the paywall opens. One request, no purchase.
+-- and the app opens Pro for anyone with is_pro set. One request, no purchase.
 --
 -- Column privileges are the part of the permission system that does apply to
 -- columns. Name and currency are genuinely the user's to change; is_pro, id and
@@ -62,13 +60,11 @@ create policy "profiles: update own"
 -- The only thing that may grant Pro is the verify-purchase function, which asks
 -- the store about the receipt and writes with the service role.
 --
--- One trap this sets for later: a column added to profiles after this runs is
--- NOT writable by the client until it is named below. That fails closed, which
--- is the right direction, but it fails *quietly* — the update returns success
--- having ignored the column. Anyone adding a user-editable field to profiles has
--- to add it here too.
+-- A column added to profiles later cannot be written by the app until it is
+-- named below. The whole update is refused, not only that column.
 revoke update on public.profiles from anon, authenticated;
 grant  update (name, primary_currency) on public.profiles to authenticated;
+grant  select on public.profiles to authenticated;
 
 
 -- ----------------------------------------------------------- subscriptions --
@@ -175,10 +171,13 @@ create policy "subs: delete own"
   on public.subscriptions for delete
   using (auth.uid() = user_id);
 
+grant select, insert, update, delete on public.subscriptions to authenticated;
+
 
 -- ----------------------------------------------------------- price changes --
--- Every amount change, so the app can say "Netflix went from ₹649 to ₹799 —
--- that is ₹1,800 a year" instead of silently showing the new figure.
+-- Every change of price, so the app can say "Netflix went from ₹649 to ₹799 —
+-- that is ₹1,800 a year" instead of silently showing the new figure. Changes of
+-- what it is paid with, how often, and whether it is running are kept as well.
 --
 -- Written by a trigger rather than by the app: the amount is edited from the
 -- form, and potentially from anywhere else later. A trigger cannot be
@@ -208,6 +207,13 @@ create table if not exists public.price_changes (
 );
 
 alter table public.price_changes add column if not exists old_currency text;
+-- What else was true before the change, so past payments can be worked out from
+-- it. Null when it was not known. The last two are set only when how often it is
+-- paid was changed.
+alter table public.price_changes add column if not exists old_method  text;
+alter table public.price_changes add column if not exists old_status  text;
+alter table public.price_changes add column if not exists old_cycle   text;
+alter table public.price_changes add column if not exists old_renewal date;
 update public.price_changes set old_currency = currency where old_currency is null;
 
 -- Not for a query: nothing reads this table by subscription_id. It exists for
@@ -239,24 +245,30 @@ create policy "price_changes: delete own"
   on public.price_changes for delete
   using (auth.uid() = user_id);
 
+grant select, delete on public.price_changes to authenticated;
+
 create or replace function public.log_price_change()
 returns trigger
 language plpgsql
 security definer
 set search_path = ''
 as $$
+declare
+  same_cycle boolean := new.billing_cycle = old.billing_cycle;
 begin
-  -- `is distinct from` rather than <> so a null on either side still compares.
-  --
-  -- Currency is part of the test, not just the payload: changing ₹649 to $649
-  -- leaves the number alone and is an 84x change to what the user pays, and
-  -- used to log nothing at all.
-  if new.amount is distinct from old.amount
-     or new.currency is distinct from old.currency then
+  if row(new.amount, new.currency, new.payment_method, new.status, new.billing_cycle)
+     is distinct from row(old.amount, old.currency, old.payment_method, old.status, old.billing_cycle) then
     insert into public.price_changes
-      (subscription_id, user_id, old_amount, new_amount, old_currency, currency)
+      (subscription_id, user_id, old_amount, new_amount, old_currency, currency,
+       old_method, old_status, old_cycle, old_renewal)
     values
-      (new.id, new.user_id, old.amount, new.amount, old.currency, new.currency);
+      (new.id, new.user_id, old.amount,
+       -- A price a month and a price a year are not the same thing gone up. The
+       -- same amount on both sides keeps every version from calling it a rise.
+       case when same_cycle then new.amount else old.amount end,
+       old.currency, new.currency, old.payment_method, old.status,
+       case when not same_cycle then old.billing_cycle end,
+       case when not same_cycle then old.next_renewal end);
   end if;
 
   return new;
@@ -266,7 +278,7 @@ $$;
 drop trigger if exists subscriptions_log_price_change on public.subscriptions;
 
 create trigger subscriptions_log_price_change
-  after update of amount, currency on public.subscriptions
+  after update of amount, currency, payment_method, status, billing_cycle on public.subscriptions
   for each row execute function public.log_price_change();
 
 
@@ -314,9 +326,8 @@ create trigger on_auth_user_created
 -- to delete anybody.
 --
 -- security definer runs it as the owner, and auth.uid() still resolves to the
--- caller, so a signed-in user can only ever delete themselves. profiles,
--- subscriptions and price_changes all cascade from auth.users, so this one
--- statement takes the lot.
+-- caller, so a signed-in user can only ever delete themselves. Every table here
+-- cascades from auth.users, so this one statement takes the lot.
 
 create or replace function public.delete_me()
 returns void
@@ -425,6 +436,8 @@ create policy "entitlements: read own"
   using (auth.uid() = user_id);
 
 revoke insert, update, delete on public.entitlements from anon, authenticated;
+grant select on public.entitlements to authenticated;
+grant select, insert, update, delete on public.entitlements to service_role;
 
 
 -- ---------------------------------------------------------------- expenses --
@@ -449,7 +462,8 @@ create table if not exists public.expenses (
   -- The name of the payment method, as its owner wrote it.
   payment_method  text,
 
-  -- 'gmail' and message_id are only on rows that versions before 2.0 imported.
+  -- 'gmail' is only on rows that versions before 2.0 imported. message_id is the
+  -- payment number, from one of those emails or from a screenshot.
   source          text          not null default 'manual'
                     check (source in ('manual', 'gmail')),
   message_id      text,
@@ -468,9 +482,8 @@ create table if not exists public.expenses (
 create index if not exists expenses_user_date_idx
   on public.expenses (user_id, spent_on desc);
 
--- Stops one imported payment being saved twice. Partial, so the thousands of manual rows with a null message_id do
--- not collide with each other — a plain unique index treats nulls as distinct
--- in Postgres, but being explicit costs nothing and says what is meant.
+-- Stops one payment being saved twice from the same screenshot. Partial, because
+-- a spend that was typed has no payment number.
 create unique index if not exists expenses_user_message_idx
   on public.expenses (user_id, message_id)
   where message_id is not null;
@@ -502,9 +515,8 @@ create policy "expenses: delete own"
   on public.expenses for delete
   using (auth.uid() = user_id);
 
--- Column privileges, matching the treatment `is_pro` got on profiles: the
--- client may write everything it legitimately owns, and nothing else. id,
--- user_id and created_at are set by defaults and by RLS, never by the app.
+-- Column privileges, for the same reason as on profiles. The app names the owner
+-- when it adds a row and cannot change them later, and never sets created_at.
 revoke all on public.expenses from anon, authenticated;
 grant select, delete on public.expenses to authenticated;
 grant insert (merchant, amount, currency, spent_on, category, payment_method,
@@ -545,9 +557,7 @@ create table if not exists public.budgets (
   currency   text          not null default 'INR',
 
   -- Whether subscriptions count toward this cap as well as one-off spending.
-  -- Off by default: most people think of a budget as discretionary spending,
-  -- and a ₹5,000 food budget should not be eaten by Netflix. The app
-  -- shows committed subscription cost separately either way.
+  -- Always true from version 2.0; earlier ones let people choose.
   includes_subscriptions boolean not null default false,
 
   created_at timestamptz   not null default now(),
@@ -605,7 +615,8 @@ as $$
 begin
   if new.status = 'active' then
     new.ended_on := null;
-  elsif old.status = 'active' then
+  -- An undo brings its own day back, and that one is kept.
+  elsif old.status = 'active' and new.ended_on is not distinct from old.ended_on then
     new.ended_on := (now() at time zone 'Asia/Kolkata')::date;
   end if;
   return new;
@@ -645,7 +656,10 @@ language plpgsql
 set search_path = ''
 as $$
 begin
-  new.balance_at := case when new.balance is null then null else now() end;
+  -- Only an undo can send a time of its own. It is the one that goes with that amount.
+  if new.balance_at is not distinct from old.balance_at then
+    new.balance_at := case when new.balance is null then null else now() end;
+  end if;
   return new;
 end;
 $$;
@@ -750,6 +764,10 @@ create table if not exists public.incomes (
   created_at     timestamptz   not null default now()
 );
 
+-- The day of the month it comes, when starts_on is a shorter month's last day.
+alter table public.incomes add column if not exists anchor_day smallint
+  check (anchor_day between 1 and 31);
+
 create index if not exists incomes_user_idx on public.incomes (user_id);
 
 -- The same four rules for all three: people see and change their own rows only.
@@ -771,7 +789,7 @@ $$;
 
 grant update (person, direction, amount, currency, given_on, due_on, payment_method)
   on public.loans to authenticated;
-grant update (name, amount, currency, starts_on, repeats, ended_on, payment_method)
+grant update (name, amount, currency, starts_on, repeats, ended_on, payment_method, anchor_day)
   on public.incomes to authenticated;
 
 -- ------------------------------------------ several banks, and card bills --
@@ -970,6 +988,7 @@ as $$
 declare
   h    public.history;
   cols text;
+  put  integer;
 begin
   select * into h from public.history
     where id = p_id and user_id = auth.uid() and undone_at is null
@@ -982,6 +1001,10 @@ begin
     execute format(
       'insert into public.%I select * from jsonb_populate_record(null::public.%I, $1) on conflict do nothing',
       h.item, h.item) using h.before;
+    get diagnostics put = row_count;
+    if put = 0 then
+      raise exception 'There is another one like it now. Remove that first.';
+    end if;
     -- A deleted loan took its repayments with it, in the same moment.
     if h.item = 'loans' then
       insert into public.loan_payments
@@ -993,13 +1016,30 @@ begin
         where user_id = h.user_id and item = 'loan_payments' and at = h.at
           and (before ->> 'loan_id')::uuid = h.item_id;
     end if;
+    -- A deleted bank let go of the cards and apps that pay from it.
+    if h.item = 'payment_methods' then
+      update public.payment_methods m set bank_id = h.item_id
+        from public.history p
+        where p.user_id = h.user_id and p.item = 'payment_methods' and p.action = 'changed'
+          and p.at = h.at and (p.before ->> 'bank_id')::uuid = h.item_id
+          and m.id = p.item_id and m.user_id = h.user_id and m.bank_id is null;
+      update public.history set undone_at = now()
+        where user_id = h.user_id and item = 'payment_methods' and action = 'changed' and at = h.at
+          and (before ->> 'bank_id')::uuid = h.item_id;
+    end if;
   else
+    -- Only what this change touched, so anything changed since stays.
     select string_agg(quote_ident(attname), ', ') into cols from pg_catalog.pg_attribute
       where attrelid = format('public.%I', h.item)::regclass and attnum > 0 and not attisdropped
-        and attname not in ('id', 'user_id', 'created_at');
+        and attname not in ('id', 'user_id', 'created_at')
+        and (h.before -> attname::text) is distinct from (h.after -> attname::text);
     execute format(
       'update public.%1$I set (%2$s) = (select %2$s from jsonb_populate_record(null::public.%1$I, $1))
          where id = $2 and user_id = $3', h.item, cols) using h.before, h.item_id, h.user_id;
+    get diagnostics put = row_count;
+    if put = 0 then
+      raise exception 'This was deleted since. Put that back first.';
+    end if;
   end if;
   update public.history set undone_at = now() where id = h.id;
 end;

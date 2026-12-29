@@ -4,7 +4,7 @@ import React, { useState } from 'react';
 import { useWindowDimensions, View } from 'react-native';
 import { DayGrid } from '@/src/day-grid';
 import { AmountEntry } from '@/src/keypad';
-import { dayLabel, shortDay } from '@/src/labels';
+import { dayWords, onDay, shortDay } from '@/src/labels';
 import { useLedger } from '@/src/ledger';
 import { Press } from '@/src/motion';
 import { COMMON_BANKS, COMMON_CARDS, methodIcon, type MethodKind, type MethodPatch, type PaymentMethod } from '@/src/payment-methods';
@@ -60,7 +60,8 @@ export default function Wallet() {
     const next = isCredit(method) && method.due_day === null ? 'day'
       : method.kind === 'invested' && method.cost === null ? 'cost'
       : method.kind === 'held' && now === null ? 'about' : null;
-    const set = (): void => run(changeMethod(method.id, { balance: amount }), next ? undefined : 'Saved');
+    // An amount is counted from now on, so what was put in has to be today's as well.
+    const set = (): void => run(changeMethod(method.id, pocket.put === null ? { balance: amount } : { balance: amount, cost: pocket.put }), next ? undefined : 'Saved');
     setPanel(next && { ask: next, id: method.id });
     const missing = Math.round(((now ?? amount) - amount) * 100) / 100;
     if (!holdsMoney(method) || missing === 0) return set();
@@ -130,7 +131,7 @@ export default function Wallet() {
       <Pouch all={pockets} width={width - GUTTER * 2} onCard={open} />
       {problem && <View style={s.gap}><Notice text={problem} /></View>}
       <View style={s.pair}>
-        <Button label="Move money" icon="swap-horizontal" onPress={() => router.push('/move')} style={s.half} testID="wallet-move" />
+        <Button label="Move money" icon="swap-horizontal" onPress={() => router.push('/move')} style={s.wide} testID="wallet-move" />
         <Button label="Add" look="soft" icon="add" onPress={() => setPanel({ ask: 'add' })} style={s.half} testID="wallet-add" />
       </View>
 
@@ -179,10 +180,12 @@ export default function Wallet() {
           </Card>
           <Text kind="small" tone="muted" style={s.under}>
             {[
-              saved > 0 && `${money(saved)} saved`,
-              invested > 0 && `${money(invested)} invested`,
-              held > 0 && `${money(held)} belongs to others`,
-            ].filter(Boolean).join(', ') || 'None of this'} and not counted in what you can spend.
+              ...[
+                saved > 0 && `${money(saved)} saved`,
+                invested > 0 && `${money(invested)} invested`,
+                held > 0 && `${money(held)} that belongs to others`,
+              ].filter(Boolean),
+            ].join(', ')}{saved + invested + held > 0 ? '. ' : ''}None of it is counted in what you can spend.
           </Text>
         </>
       )}
@@ -217,7 +220,7 @@ export default function Wallet() {
                 <Row
                   key={t.id}
                   title={amount}
-                  detail={`${t.from_method} to ${t.to_method}, ${dayLabel(t.moved_on, today)}`}
+                  detail={`${t.from_method} to ${t.to_method}, ${dayWords(t.moved_on, today)}`}
                   right={<Press onPress={() => undo(t.id, amount)} hitSlop={14}><Text kind="label" tone="accent">Undo</Text></Press>}
                   last={i === list.length - 1}
                 />
@@ -248,7 +251,9 @@ export default function Wallet() {
             zero
             onSave={(cost) => {
               setPanel(null);
-              run(changeMethod(current.method.id, { cost }), 'Saved');
+              // The first time, the amount was saved a moment ago and counts from there.
+              const { id, cost: had } = current.method;
+              run(changeMethod(id, had === null || current.now === null ? { cost } : { balance: current.now, cost }), 'Saved');
             }}
           />
         )}
@@ -312,8 +317,8 @@ function About({ pocket, banks, onAsk, onChange, onMove, onRemove }: {
     <>
       {holds && now !== null && (
         <View>
-          <Text kind="hero" center numberOfLines={1} adjustsFontSizeToFit>{now < 0 ? '−' : ''}{money(Math.abs(now))}</Text>
-          {since && <Text tone="soft" center>Counted from what you set {dayLabel(since, today).toLowerCase()}</Text>}
+          <Text kind="hero" center numberOfLines={1} adjustsFontSizeToFit>{money(now)}</Text>
+          {since && <Text tone="soft" center>Counted from what you set {onDay(since, today)}</Text>}
         </View>
       )}
       {holds && <Button label="Move money out of it" icon="swap-horizontal" onPress={onMove} testID="about-move" />}
@@ -422,7 +427,8 @@ function NewMethod({ taken, rupees, onAdd }: {
 const useStyles = themed((t) => ({
   gap: { marginTop: 14 },
   pair: { flexDirection: 'row', gap: 10, marginTop: 14 },
-  half: { flex: 1 },
+  half: { flex: 2 },
+  wide: { flex: 3 },
   list: { paddingVertical: 4 },
   icon: {
     width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center',

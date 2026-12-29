@@ -33,7 +33,7 @@ function see({ methods, subs = [], incomes = [], loans = [], food = NO_FOOD }: {
   methods: PaymentMethod[]; subs?: Subscription[]; incomes?: Income[]; loans?: Loan[]; food?: FoodPlan;
 }) {
   const all = pockets(methods, { expenses: [], subs, changes: [], loans, incomes, transfers: [], today: TODAY, convert: same });
-  const moves = nextMoves({ subs, incomes, loans, pockets: all, today: TODAY, until: UNTIL, convert: same });
+  const moves = nextMoves({ entries: [], subs, incomes, loans, pockets: all, today: TODAY, until: UNTIL, convert: same });
   return { all, ahead: lookAhead({ have: worth(all).have, food, moves, today: TODAY, until: UNTIL }) };
 }
 

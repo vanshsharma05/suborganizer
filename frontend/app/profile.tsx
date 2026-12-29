@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppState, Linking, Platform, View } from 'react-native';
-import { deleteAccount, listExpenses, listTransfers, updatePrimaryCurrency } from '@/src/api';
+import { deleteAccount, listExpenses, listTransfers } from '@/src/api';
 import { useAuth } from '@/src/auth-context';
 import { WHOLE_MONTH } from '@/src/budget';
 import { CURRENCIES } from '@/src/currency';
@@ -47,8 +47,8 @@ export default function Profile() {
   const s = useStyles();
   const { color, choice, choose } = useTheme();
   const router = useRouter();
-  const { user, logout, refreshUser } = useAuth();
-  const { subs, methods, pockets, budgets, incomes, loans, currency, money, convert } = useLedger();
+  const { user, logout } = useAuth();
+  const { subs, methods, pockets, budgets, incomes, loans, currency, money, convert, switchCurrency } = useLedger();
   const { ask, done } = usePopup();
   const { on: lockOn, change: changeLock } = useLock();
   const { pro, canSell, refresh } = usePurchases();
@@ -74,8 +74,7 @@ export default function Profile() {
   };
 
   const changeCurrency = (next: string): Promise<void> => run('currency', async () => {
-    await updatePrimaryCurrency(next);
-    await refreshUser();
+    if (next !== currency) await switchCurrency(next);
   });
 
   const download = (): Promise<void> => run('export', async () => {
@@ -128,7 +127,9 @@ export default function Profile() {
         label: 'Continue',
         onPress: () => ask({
           title: 'This cannot be undone',
-          body: 'Nobody can bring it back afterwards.',
+          body: pro
+            ? `Nobody can bring it back afterwards. It does not stop Pro, so cancel that in ${STORE_NAME} as well.`
+            : 'Nobody can bring it back afterwards.',
           icon: 'trash',
           danger: true,
           stay: 'Keep my account',
@@ -193,7 +194,7 @@ export default function Profile() {
       <SectionTitle title="Look" />
       <Segmented<ThemeChoice>
         options={[
-          { value: 'system', label: 'Like my phone' },
+          { value: 'system', label: 'Auto' },
           { value: 'light', label: 'Light' },
           { value: 'dark', label: 'Dark' },
         ]}

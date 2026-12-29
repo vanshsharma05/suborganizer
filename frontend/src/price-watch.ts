@@ -17,6 +17,7 @@ import type { PriceChange, Subscription } from './api';
 // From cycles.ts, not currency.ts, so this module stays dependency-free and
 // testable — currency.ts pulls in AsyncStorage and React for the live rate.
 import { monthlyEquivalent } from './cycles';
+import { dayOf } from './dates';
 
 type PriceRise = {
   change: PriceChange;
@@ -57,6 +58,8 @@ export function findPriceRises(
     if (!sub) continue;
     // A cancelled subscription's old price rise is history, not a decision.
     if (sub.status === 'cancelled') continue;
+    // Typed wrong and put right the same day.
+    if (sub.created_at && dayOf(change.changed_at) === dayOf(sub.created_at)) continue;
 
     /*
      * Two amounts in different currencies are not a price change.
@@ -75,6 +78,9 @@ export function findPriceRises(
      */
     const oldCurrency = change.old_currency ?? change.currency;
     if (oldCurrency !== change.currency) continue;
+
+    // Corrected, undone or changed again since. Only a price that stands is news.
+    if (change.new_amount !== sub.amount) continue;
 
     const delta = change.new_amount - change.old_amount;
     if (delta <= 0) continue;

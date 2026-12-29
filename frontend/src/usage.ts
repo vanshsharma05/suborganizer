@@ -1,11 +1,9 @@
 /**
  * Whether the user actually uses the things they pay for.
  *
- * Every other check in the audit is arithmetic: a yearly plan is cheaper than
- * twelve monthly ones, a price went up, two services overlap. All of it derived
- * from numbers already on the row. None of it can answer the question people
- * actually open a subscription tracker to answer — *which of these am I not
- * using?* — because nothing in the app has ever known.
+ * Every other tip is arithmetic on numbers already on the row. None of it can
+ * answer the question people open a subscription tracker for — *which of these
+ * am I not using?* — because nothing in the app knows.
  *
  * So it asks. Once a month, one tap per subscription. The answer is the user's
  * own, which makes the finding it produces the only one in the app that cannot
@@ -32,8 +30,13 @@ export const REVIEW_EVERY_DAYS = 30;
  */
 export const UNUSED_AFTER_DAYS = 55;
 
-/** One answer: the day it was given, and what it was. */
-type Answer = { on: string; used: boolean };
+type Answer = {
+  /** The day it was given. */
+  on: string;
+  used: boolean;
+  /** The first of several "no"s in a row. Absent when this is the only one. */
+  since?: string;
+};
 
 /** Subscription id → their most recent answer. */
 export type UsageLog = Record<string, Answer>;
@@ -44,14 +47,18 @@ export function record(
   used: boolean,
   today: Date = new Date(),
 ): UsageLog {
-  return { ...log, [id]: { on: toISODate(today), used } };
+  const had = log[id];
+  const since = !used && had && !had.used ? { since: had.since ?? had.on } : {};
+  return { ...log, [id]: { on: toISODate(today), used, ...since } };
 }
 
 /** Days since an answer was given, or null if there is none we can read. */
 export function ageOf(log: UsageLog, id: string, today: Date = new Date()): number | null {
-  const answer = log[id];
-  if (!answer) return null;
-  const days = daysUntilISO(answer.on, today);
+  return daysSince(log[id]?.on, today);
+}
+
+function daysSince(day: string | undefined, today: Date): number | null {
+  const days = daysUntilISO(day, today);
   // daysUntilISO counts forwards, so a past date is negative. An unreadable
   // date is treated as no answer at all rather than as a fresh one — the
   // failure that matters is silently believing something we cannot read.
@@ -99,10 +106,10 @@ export function dueForReview(
 export function unusedFor(log: UsageLog, id: string, today: Date = new Date()): number | null {
   const answer = log[id];
   if (!answer || answer.used) return null;
-  return ageOf(log, id, today);
+  return daysSince(answer.since ?? answer.on, today);
 }
 
-/** Whether the last answer was old enough, and negative enough, to act on. */
+/** Whether it has gone unused long to act on. */
 export function isDormant(log: UsageLog, id: string, today: Date = new Date()): boolean {
   const since = unusedFor(log, id, today);
   return since !== null && since >= UNUSED_AFTER_DAYS;
@@ -130,8 +137,9 @@ export async function readUsage(): Promise<UsageLog> {
     const out: UsageLog = {};
     for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
       if (typeof value !== 'object' || value === null) continue;
-      const { on, used } = value as Partial<Answer>;
-      if (typeof on === 'string' && typeof used === 'boolean') out[id] = { on, used };
+      const { on, used, since } = value as Partial<Answer>;
+      if (typeof on !== 'string' || typeof used !== 'boolean') continue;
+      out[id] = typeof since === 'string' ? { on, used, since } : { on, used };
     }
     return out;
   } catch {

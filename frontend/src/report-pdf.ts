@@ -8,7 +8,7 @@
 
 import type { Loan } from './api';
 import { categoryOf } from './categories';
-import { shortDay } from './labels';
+import { shortDay, yearDay } from './labels';
 import { owedOn } from './loans';
 import { groupBy, sum, type Entry } from './month';
 
@@ -106,30 +106,41 @@ export function workClaimHtml({ entries, period, person, money }: Common): strin
   `);
 }
 
-/** Everything between two people, in one direction, with what is left to pay. */
-export function statementHtml({ loans, person, owner, money, today }: {
-  /** One person's loans, all in the same direction. */
+/**
+ * Everything between two people, lent and borrowed, and what is left to pay.
+ * What adds to the debt is plain and what takes it down has a minus.
+ */
+export function statementHtml({ loans, person, owner, money, convert, today }: {
   loans: readonly Loan[];
   person: string;
   owner: string;
   money: Common['money'];
-  /** Already written out, such as "29 Dec 2026". */
+  convert: (amount: number, currency: string) => number;
+  /** `YYYY-MM-DD`. */
   today: string;
 }): string {
-  const lent = loans[0]?.direction !== 'borrowed';
-  const [giver, taker] = lent ? [owner, person] : [person, owner];
-  const lines = loans
-    .flatMap((l) => [
-      { on: l.given_on, what: `${giver} gave ${taker}`, by: l.payment_method, amount: l.amount },
-      ...l.repayments.map((r) => ({ on: r.paid_on, what: `${taker} gave back`, by: r.payment_method, amount: -r.amount })),
-    ])
-    .sort((a, b) => a.on.localeCompare(b.on));
+  const lines = loans.flatMap((l) => {
+    const lent = l.direction === 'lent';
+    const [giver, taker] = lent ? [owner, person] : [person, owner];
+    const worth = (n: number): number => convert(lent ? n : -n, l.currency);
+    const unpaid = l.amount - sum(l.repayments);
+    return [
+      { on: l.given_on, what: `${giver} gave ${taker}${l.note ? `, ${l.note}` : ''}`, by: l.payment_method, amount: worth(l.amount) },
+      ...l.repayments.map((r) => ({ on: r.paid_on, what: `${taker} gave back`, by: r.payment_method, amount: worth(-r.amount) })),
+      ...(l.closed_on ? [{ on: l.closed_on, what: 'Written off', by: null, amount: worth(-unpaid) }] : []),
+    ];
+  }).sort((a, b) => a.on.localeCompare(b.on));
+
+  // Above nothing the other person owes, and below it the owner does.
+  // Not a sum of the lines, where each converted amount was rounded by itself.
+  const net = Math.round(sum(loans.map((l) => ({ amount: convert(l.direction === 'lent' ? owedOn(l) : -owedOn(l), l.currency) }))) * 100) / 100;
+  const towards = net < 0 || (net === 0 && loans[0]?.direction === 'borrowed') ? -1 : 1;
+  const left = Math.abs(net);
   const rows = lines.map((x) =>
-    `<tr><td>${shortDay(x.on)}</td><td>${esc(x.what)}</td><td>${esc(x.by ?? '')}</td><td class="n">${x.amount < 0 ? '−' : ''}${esc(money(Math.abs(x.amount)))}</td></tr>`);
-  const left = loans.reduce((n, l) => n + owedOn(l), 0);
+    `<tr><td>${yearDay(x.on)}</td><td>${esc(x.what)}</td><td>${esc(x.by ?? '')}</td><td class="n">${esc(money(x.amount * towards))}</td></tr>`);
   return page(`Account of ${person}`, `
-    <header><h1>${esc(giver)} and ${esc(taker)}</h1><p>As of ${esc(today)}</p></header>
-    <p>${left > 0 ? `${esc(taker)} still has to give back` : 'All settled'}</p>
+    <header><h1>${esc(owner)} and ${esc(person)}</h1><p>As of ${yearDay(today)}</p></header>
+    <p>${left > 0 ? `${esc(towards > 0 ? person : owner)} still has to give back` : 'All settled'}</p>
     <div class="total">${esc(money(left))}</div>
     <h2>What was given and returned</h2>
     <table><thead><tr><th>Date</th><th>What</th><th>Paid with</th><th class="n">Amount</th></tr></thead><tbody>${rows.join('')}<tr class="sum"><td colspan="3">Left to give back</td><td class="n">${esc(money(left))}</td></tr></tbody></table>

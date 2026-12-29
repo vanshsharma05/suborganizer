@@ -97,7 +97,7 @@ async function readDevSub(): Promise<DevSub | null> {
  * changing them is a one-line edit here rather than a search across screens.
  *
  * The simulated subscription expires, because a dev stub that grants forever
- * cannot exercise the one code path this whole change exists to add.
+ * could never show what happens when one ends.
  */
 const devStore: Store = {
   available: true,

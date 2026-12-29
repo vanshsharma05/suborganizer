@@ -29,13 +29,15 @@ export type Tone = keyof Pick<
 >;
 
 export function Text({
-  kind = 'body', tone = 'ink', center, tabular, style, ...rest
+  kind = 'body', tone = 'ink', center, tabular, fit, style, ...rest
 }: TextProps & {
   kind?: keyof typeof kinds;
   tone?: Tone;
   center?: boolean;
   /** Digits of equal width, so amounts in a column line up. */
   tabular?: boolean;
+  /** One line, made a little smaller before any of it is cut off. */
+  fit?: boolean;
 }) {
   const { color } = useTheme();
   const base: TextStyle = { fontFamily: FONT, color: color[tone] };
@@ -44,6 +46,7 @@ export function Text({
   return (
     <RNText
       maxFontSizeMultiplier={MAX_FONT_SCALE}
+      {...(fit && { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.75 })}
       {...rest}
       style={[kinds[kind], base, style]}
     />

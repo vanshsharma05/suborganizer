@@ -26,6 +26,8 @@ const FRONT = 124;
 const DIP = 16;
 
 const INK = '#0F0E14';
+/** The inside of the wallet. */
+export const LINING = { light: '#17141F', dark: '#2A2537' } as const;
 type Colours = readonly [string, string];
 const PAPER: Colours = ['#FFF1E4', '#FFD7B8'];
 const BANKS: readonly Colours[] = [['#D9D3FA', '#B9AEF3'], ['#EAE6FD', '#CFC7F8'], ['#C3B8F6', '#9C8DED']];
@@ -43,7 +45,7 @@ export function arrange(all: readonly Pocket[], most: number): Pocket[] {
   return [...kept].sort((a, b) => place(a) - place(b));
 }
 
-/** Each kind goes through its own colours, so two banks never look the same. */
+/** Each kind goes through its own colours, so neighbouring banks look different. */
 export function coloursOf(pocket: Pocket, among: readonly Pocket[]): Colours {
   const set = isCredit(pocket.method) ? CREDIT : pocket.method.kind === 'bank' ? BANKS : [PAPER];
   return set[among.filter((c) => place(c) === place(pocket)).indexOf(pocket) % set.length];
@@ -57,7 +59,6 @@ export function Pouch({ all, width, most = Infinity, onCard }: {
   /** Makes each card a button. Without it the wallet is one picture. */
   onCard?: (pocket: Pocket) => void;
 }) {
-  const { currency } = useLedger();
   const { dark } = useTheme();
   const cards = arrange(all, most);
   const { have, owe } = worth(all);
@@ -65,24 +66,24 @@ export function Pouch({ all, width, most = Infinity, onCard }: {
   const half = (width - 40 - 16) / 2;
 
   return (
-    <View style={[styles.pouch, { height: TOP + cards.length * STRIP + FRONT, backgroundColor: dark ? '#2A2537' : '#17141F' }]}>
+    <View style={[styles.pouch, { height: TOP + cards.length * STRIP + FRONT, backgroundColor: LINING[dark ? 'dark' : 'light'] }]}>
       {cards.map((p, i) => (
         <Rising key={p.method.id} order={i} behind={cards.length - 1 - i}>
           <Edge pocket={p} colours={coloursOf(p, cards)} onPress={onCard && (() => onCard(p))} />
         </Rising>
       ))}
-      <View style={styles.front} pointerEvents="none">
+      <View style={styles.front} pointerEvents={onCard ? 'auto' : 'none'}>
         <Leather width={width} height={FRONT} />
         <Light color="#FF7A3D" strength={0.5} style={styles.warmth} />
         {known === 0 && owe === 0 ? (
           <View style={styles.ask}>
-            <Text kind="heading" tone="onNight">How much do you have?</Text>
-            <Text kind="small" tone="onNight" style={styles.quiet}>Type it once and we keep count from there.</Text>
+            <Text kind="heading" tone="onNight" fit maxFontSizeMultiplier={1.1}>How much do you have?</Text>
+            <Text kind="small" tone="onNight" style={styles.quiet} maxFontSizeMultiplier={1.1}>Type it once and we keep count from there.</Text>
           </View>
         ) : (
           <View style={styles.sums}>
-            <Sum label="You have" amount={have} currency={currency} width={owe > 0 ? half : width - 40} />
-            {owe > 0 && <Sum label="To pay on cards" amount={owe} currency={currency} width={half} warm />}
+            <Sum label="You have" amount={have} width={owe > 0 ? half : width - 40} most={34} />
+            {owe > 0 && <Sum label="To pay on cards" amount={owe} width={half} most={34} warm />}
           </View>
         )}
       </View>
@@ -90,17 +91,20 @@ export function Pouch({ all, width, most = Infinity, onCard }: {
   );
 }
 
-function Sum({ label, amount, currency, width, warm = false }: {
+/** One total, written on the front of the wallet. */
+export function Sum({ label, amount, width, most, warm = false }: {
   label: string;
   amount: number;
-  currency: string;
   width: number;
+  /** The largest text size. */
+  most: number;
   warm?: boolean;
 }) {
+  const { currency } = useLedger();
   return (
     <View style={{ width }}>
-      <Text kind="small" tone="onNight" style={styles.quiet} numberOfLines={1}>{label}</Text>
-      <BigAmount value={amount} currency={currency} width={width} most={34} style={{ color: warm ? '#FFA873' : '#FFFFFF', letterSpacing: -0.9 }} />
+      <Text kind="small" tone="onNight" style={styles.quiet} fit>{label}</Text>
+      <BigAmount value={amount} currency={currency} width={width} most={most} style={{ color: warm ? '#FFA873' : '#FFFFFF' }} />
     </View>
   );
 }
@@ -125,7 +129,7 @@ function Edge({ pocket, colours, onPress }: { pocket: Pocket; colours: Colours; 
   const { methods, money, today } = useLedger();
   const { method, now, due } = pocket;
   const credit = isCredit(method);
-  const amount = now === null ? null : `${now < 0 ? '−' : ''}${money(Math.abs(now))}`;
+  const amount = now === null ? null : money(now);
   const detail =
     due ? (due === today ? 'Pay it today' : `Pay by ${shortDay(due)}`)
     : credit && now !== null ? (now > 0 ? 'To pay' : now < 0 ? 'Paid too much' : 'Nothing to pay')
@@ -136,12 +140,12 @@ function Edge({ pocket, colours, onPress }: { pocket: Pocket; colours: Colours; 
       <View style={styles.line}>
         <View style={styles.icon}><Ionicons name={methodIcon(method.label, methods)} size={18} color={INK} /></View>
         <View style={styles.name}>
-          <Text kind="strong" style={styles.ink} numberOfLines={1}>{method.label}</Text>
-          {detail && <Text kind="small" style={styles.detail} numberOfLines={1}>{detail}</Text>}
+          <Text kind="strong" style={styles.ink} fit maxFontSizeMultiplier={1.15}>{method.label}</Text>
+          {detail && <Text kind="small" style={styles.detail} fit maxFontSizeMultiplier={1.15}>{detail}</Text>}
         </View>
         {amount === null
-          ? <View style={styles.add}><Text kind="small" style={styles.ink}>Add amount</Text></View>
-          : <Text kind="heading" style={styles.ink} tabular>{amount}</Text>}
+          ? <View style={styles.add}><Text kind="small" style={styles.ink} maxFontSizeMultiplier={1.15}>Add amount</Text></View>
+          : <Text kind="heading" style={styles.ink} tabular maxFontSizeMultiplier={1}>{amount}</Text>}
       </View>
     </LinearGradient>
   );

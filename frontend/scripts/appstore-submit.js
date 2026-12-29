@@ -17,16 +17,15 @@
  * Example:
  *   node scripts/appstore-submit.js 1.4.2 --notes "Faster Google sign-in."
  *
- * Reads the key from the same place eas.json points at. No secrets live here.
+ * Uses the key eas.json points at. No secrets live here.
  */
 
 const crypto = require('crypto');
 const fs = require('fs');
 
-const KEY_PATH = 'C:/Users/vnshh/AppleKeys/AuthKey_CQ82WNPH8A.p8';
-const KEY_ID = 'CQ82WNPH8A';
-const ISSUER_ID = '1fcb1b37-3d10-4c4b-b9d1-338575344786';
-const APP_ID = '6798237513';
+const {
+  ascApiKeyPath: KEY_PATH, ascApiKeyId: KEY_ID, ascApiKeyIssuerId: ISSUER_ID, ascAppId: APP_ID,
+} = require('../eas.json').submit.production.ios;
 const API = 'https://api.appstoreconnect.apple.com';
 
 const args = process.argv.slice(2);

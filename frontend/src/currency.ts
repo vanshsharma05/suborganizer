@@ -5,11 +5,10 @@
  * was stamped "approx Feb 2026" and was months out of date by the time anyone
  * read it — the failure mode a hardcoded rate always has.
  *
- * Conversion stays *synchronous* on purpose: Home, Reports and
- * calendar all total subscriptions inside `useMemo` during render. The live
- * rate lives in a module-level cache that screens subscribe to through
- * `useExchangeRate()`, so a rate arriving mid-session re-renders the totals
- * without any caller having to await anything.
+ * Conversion stays *synchronous* on purpose: ledger.tsx
+ * totals everything inside `useMemo` during render. The live rate lives in a
+ * module-level cache that it subscribes to through `useExchangeRate()`, so a
+ * rate arriving mid-session redraws the totals without anyone having to wait.
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -158,26 +157,15 @@ export function symbolFor(cur?: string): string {
  *
  * Rupees show paise only when there are some, so ₹113.22 is never called ₹113.
  */
-export function fmtMoney(amount: number, cur?: string, opts: { compact?: boolean } = {}): string {
+export function fmtMoney(amount: number, cur?: string): string {
   const c = (cur || 'INR').toUpperCase();
   const sym = symbolFor(c);
-  const rounded = Number(amount.toFixed(2));
+  const rounded = Math.abs(Number(amount.toFixed(2)));
   const digits = c === 'INR' && Number.isInteger(rounded) ? 0 : 2;
-  if (opts.compact && Math.abs(rounded) >= 100000) {
-    // 1L, 2.3L, 1.2Cr etc for INR; else fall back to normal
-    if (c === 'INR') {
-      if (rounded >= 10000000) return `${sym}${(rounded / 10000000).toFixed(1)}Cr`;
-      if (rounded >= 100000) return `${sym}${(rounded / 100000).toFixed(1)}L`;
-    } else if (rounded >= 1000) {
-      return `${sym}${(rounded / 1000).toFixed(1)}k`;
-    }
-  }
-  // grouping
-  const locale = c === 'INR' ? 'en-IN' : 'en-US';
-  const grouped = rounded.toLocaleString(locale, {
+  const grouped = rounded.toLocaleString(c === 'INR' ? 'en-IN' : 'en-US', {
     minimumFractionDigits: digits, maximumFractionDigits: digits,
   });
-  return `${sym}${grouped}`;
+  return `${amount < 0 && rounded > 0 ? '−' : ''}${sym}${grouped}`;
 }
 
 /**
@@ -192,14 +180,13 @@ export function fmtMoney(amount: number, cur?: string, opts: { compact?: boolean
  * total subscriptions inside `useMemo`, and a hidden read of mutable module
  * state there is a dependency React cannot see — the totals would keep whatever
  * rate they first rendered with. Passing the value from `useExchangeRate()`
- * makes the dependency real. It defaults to the current rate for callers
- * outside React.
+ * makes the dependency real.
  */
 export function convertToPrimary(
   amount: number,
   fromCur: string | undefined,
   primaryCur: string,
-  rate: number = current,
+  rate: number,
 ): number {
   const from = (fromCur || 'INR').toUpperCase();
   const to = (primaryCur || 'INR').toUpperCase();

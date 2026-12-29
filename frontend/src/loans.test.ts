@@ -39,14 +39,18 @@ describe('openDebts', () => {
 });
 
 describe('splitRepayment', () => {
-  const two = [loan({ id: 'late' , due_on: '2027-02-01', amount: 1000 }), loan({ id: 'soon', due_on: '2027-01-01', amount: 300 })];
+  const two = [loan({ id: 'late', due_on: '2027-02-01', amount: 1000 }), loan({ id: 'soon', due_on: '2027-01-01', amount: 300 })];
   it('settles the earliest first and carries on', () => {
-    expect(splitRepayment(two, 500, 'INR')).toEqual([{ loan_id: 'soon', amount: 300 }, { loan_id: 'late', amount: 200 }]);
+    expect(splitRepayment(two, 500)).toEqual([{ loan_id: 'soon', amount: 300 }, { loan_id: 'late', amount: 200 }]);
   });
   it('never pays more than is owed', () => {
-    expect(splitRepayment(two, 9000, 'INR').reduce((n, r) => n + r.amount, 0)).toBe(1300);
+    expect(splitRepayment(two, 9000).reduce((n, r) => n + r.amount, 0)).toBe(1300);
   });
-  it('leaves other currencies alone', () => expect(splitRepayment(two, 500, 'USD')).toEqual([]));
+  it('pays each loan in its own currency', () => {
+    const mixed = [loan({ id: 'rupees', amount: 880, due_on: '2027-01-01' }), loan({ id: 'dollars', amount: 20, currency: 'USD', due_on: '2027-02-01' })];
+    const inDollars = (l: Loan): number => (l.currency === 'USD' ? 1 : 1 / 88);
+    expect(splitRepayment(mixed, 15, inDollars)).toEqual([{ loan_id: 'rupees', amount: 880 }, { loan_id: 'dollars', amount: 5 }]);
+  });
 });
 
 describe('reminderText', () => {

@@ -10,13 +10,12 @@ node_modules/
 # Secrets.
 #
 # `frontend/.env.example` is the checked-in template the README tells you to copy
-# from, so it is re-included — the broad `.env.*` above was swallowing it, which
+# from, so it is re-included — the broad `.env.*` below was swallowing it, which
 # left a fresh clone with nothing to copy.
 .env
 .env.*
 *.env
 !frontend/.env.example
-credentials.json
 *credentials.json*
 *token.json*
 *.key
@@ -28,6 +27,7 @@ credentials.json
 *.keystore
 *.p8
 *.p12
+*.mobileprovision
 
 # Build output and caches
 dist/

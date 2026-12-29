@@ -1,6 +1,7 @@
 /**
- * The frame around "I spent" and "I got": the amount large on a warm panel,
- * the questions in the middle, and the keys and the save button always in reach.
+ * The frame around "I spent", "I got", "I moved money" and "Split a bill": the
+ * amount large on a warm panel, the questions in the middle, and the keys and
+ * the save button always in reach.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -19,7 +20,7 @@ export function AmountForm({ title, right, typed, onType, unit, problem, saveLab
   right?: React.ReactNode;
   /** The amount as typed so far. */
   typed: string;
-  onType: (next: string) => void;
+  onType: (change: (had: string) => string) => void;
   unit: string;
   problem: string | null;
   saveLabel: string;
@@ -59,7 +60,7 @@ export function AmountForm({ title, right, typed, onType, unit, problem, saveLab
         {/* The phone's own keyboard needs this space while a name is typed. */}
         {!typing && (
           <View style={[s.pad, { paddingBottom: insets.bottom + 12 }]}>
-            <Keypad value={typed} onChange={onType} />
+            <Keypad onType={onType} />
             <Button label={saveLabel} onPress={onSave} busy={busy} disabled={!(Number(typed) > 0)} testID="form-save" />
           </View>
         )}
