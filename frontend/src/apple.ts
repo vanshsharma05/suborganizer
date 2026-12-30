@@ -98,12 +98,9 @@ export function greetingName(opts: {
  * stored one — the profile is by then the only copy in existence, and Apple will
  * never send it again to put it back.
  *
- * There is one case nothing can rescue: delete the account from inside the app
- * and sign in with Apple again, and Apple still counts it as an authorization it
- * has already made. No name comes back, and the new profile is stuck with
- * whatever the address gives it until the user edits it. Forgetting an app under
- * Settings, Apple ID, Sign in with Apple is the only thing that resets it, and
- * that is Apple's to offer, not ours.
+ * Deleting the account tells Apple to forget the app, so somebody who comes back
+ * counts as new. If Apple could not be told, no name arrives and the new profile
+ * keeps whatever the address gives it. See forget-apple.ts.
  */
 export function nameToStore(
   appleName: AppleName,

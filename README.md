@@ -62,7 +62,7 @@ frontend/
 supabase/
   schema.sql           every table and rule, safe to run again
   migrations/          the changes that led there
-  functions/           checks a purchase with the store
+  functions/           checks a purchase with the store, and tells Apple when an account is deleted
 docs/                  suborganizer.com, served by GitHub Pages
 store-assets/          store pictures and texts
 ```

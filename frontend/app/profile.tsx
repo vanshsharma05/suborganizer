@@ -8,6 +8,7 @@ import { useAuth } from '@/src/auth-context';
 import { WHOLE_MONTH } from '@/src/budget';
 import { CURRENCIES } from '@/src/currency';
 import { toCSV } from '@/src/export-data';
+import { forgetApple } from '@/src/forget-apple';
 import { Dawn } from '@/src/glow';
 import { useLedger } from '@/src/ledger';
 import { canLock, useLock } from '@/src/lock';
@@ -136,6 +137,7 @@ export default function Profile() {
           answers: [{
             label: 'Delete everything',
             onPress: () => void run('delete', async () => {
+              await forgetApple();
               await deleteAccount();
               await logout();
             }),
